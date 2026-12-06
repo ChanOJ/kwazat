@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# SessionStart hook: install dependencies in a fresh worktree. Quiet on success, never fails the session.
-cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
+# Install dependencies in a fresh worktree (no-op when node_modules exists). Quiet on success,
+# never fails. Run it by hand in a new worktree; the Claude Code SessionStart hook also calls it.
+cd "$(dirname "$0")/.." || exit 0
 [ -d node_modules ] && exit 0
 if ! command -v pnpm >/dev/null 2>&1; then
   echo "kwazat: node_modules is missing and pnpm is not on PATH; install pnpm, then run: pnpm install --frozen-lockfile"

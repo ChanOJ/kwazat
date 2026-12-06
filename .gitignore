@@ -21,3 +21,15 @@ packages/app/AGENTS.md
 .claude/settings.local.json
 # Claude Code session worktrees.
 .claude/worktrees/
+# Baseline (skill new-repo): more secrets safety net, scratch folders.
+*.env
+!secrets.env
+!infra/secrets.env
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+tmp/
+build/

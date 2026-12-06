@@ -18,7 +18,7 @@
     {
       "name": "web-static",
       "runtimeExecutable": "python3",
-      "runtimeArgs": ["-m", "http.server", "8765", "--directory", "web/public", "--bind", "127.0.0.1"],
+      "runtimeArgs": ["-m", "http.server", "8765", "--directory", "web/public", "--bind", "0.0.0.0"],
       "port": 8765
     }
   ]

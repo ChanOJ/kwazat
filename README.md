@@ -227,9 +227,13 @@ pnpm app          # this worktree's dev server, API keys and the dev password fr
 pnpm app:reset    # delete this worktree's database and recreate it (server stopped)
 ```
 
-In Claude Code, start it with the `app` entry of `.claude/launch.json` (built-in browser preview):
-the app picks a free port (passed as `PORT`) and opens `http://localhost:<port>`; then go to this
-worktree's named URL, printed in the server log (sign-in works there).
+Agent harnesses that read `.claude/launch.json` start it with its `app` entry (`pnpm app`, or
+`app-free` for `pnpm --filter @kwazat/app dev`): a free port is passed as `PORT` and the page opens
+at `http://localhost:<port>`; then go to this worktree's named URL, printed in the server log
+(sign-in works there). Next binds `127.0.0.1` on purpose: the `*.kwazat.localhost` URLs go through
+the local proxy. The `web-static` entry serves the landing site (`python3 -m http.server 8765
+--directory web/public --bind 0.0.0.0`, reachable from a phone at `http://<LAN address>:8765`).
+In a fresh worktree run `scripts/setup.sh` (installs dependencies) first.
 
 - **URL.** Each worktree is served at `http://<topic>.kwazat.localhost:4000`; the topic is the
   branch name without `claude/` (`KWAZAT_TOPIC=demo pnpm app` to choose). Next itself listens on a
@@ -246,7 +250,7 @@ worktree's named URL, printed in the server log (sign-in works there).
   - `dev@kwazat.localhost`: for humans. Password from `KWAZAT_DEV_PASSWORD`, a Proton Pass
     reference in `secrets.env` (item `kwazat-dev-account`, field `password`). Skipped with a
     warning when the variable is missing.
-  - `claude@kwazat.localhost`: for Claude sessions. Random password generated at seed time in
+  - `claude@kwazat.localhost`: for agent sessions. Random password generated at seed time in
     `.data/test-account.json` (gitignored, one per worktree): read it from the file, never print it.
 - A second `pnpm app` with the same topic is refused. Without Proton Pass, `pnpm --filter @kwazat/app dev` runs the same thing without
   API keys (research beyond the identity step is off, no dev account).
