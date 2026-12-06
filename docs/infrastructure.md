@@ -32,6 +32,14 @@ from Proton's mail on `kwazat.fyi`;
 a research worker job running the `research` queue with the Anthropic and Brave keys; and the
 owner's account created with `DATABASE_URL=... pnpm users add` against each database.
 
+## Development workflow (decided 2026-11-21)
+
+The edit-and-check loop stays local: each worktree runs its own dev server with hot reload at a
+named URL, with its own PGlite database and seeded accounts (README, "Local development"). Staging
+is not used as a development server: a deploy takes minutes, and one shared staging cannot serve
+several topics worked on in parallel. Staging (and later per-PR previews, see `TODO.md`) is for
+reviewing a finished change.
+
 ## Environments
 
 | | Dev | Staging | Prod |
