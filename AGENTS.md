@@ -2,9 +2,9 @@
 
 Neutral, sourced fact sheets on public figures and bands (brand/product later). Phase 0: researcher
 CLI + a local-only web app. Product overview and "how a sheet is built": [README.md](README.md).
-Global rules (language, push/merge workflow, `.gitignore` baseline) live in the user's global
-`AGENTS.md` and are not repeated here. In a fresh worktree, run `scripts/setup.sh` first (installs
-dependencies; the Claude Code session hook calls it too).
+Global rules (language, push/merge workflow, `.gitignore` baseline, dev-server ports) live in the
+user's global `AGENTS.md` and are not repeated here. In a fresh worktree, run `scripts/setup.sh` first
+(installs dependencies; the harness session hook may call it too).
 
 **This repository is public.** Never commit secrets, personal data, e-mails,
 local paths, private notes, eval output, or third-party data without a redistribution licence
@@ -26,14 +26,10 @@ and docs (`@kwazat/*`, `KWAZAT_*`, `KwazatBot`); the old name "Waza" must not co
 | `eval` | Golden sets per playbook; `eval/reports` is git-ignored |
 | `docs` | `infrastructure.md` (design and phases) |
 
-## Map (where to change what)
-
-- `packages/researcher`: pipeline in `src/pipeline.ts` and `research.ts`, CLI `src/cli.ts`, worker `src/worker.ts`. Change research behaviour, severity (`severity.ts`), Wikidata (`wikidata.ts`).
-- `packages/db`: `src/schema.ts` (then `pnpm db:generate`), queue in `src/queue.ts`.
-- `packages/redlines`: pure evaluation, no I/O.
-- `packages/app`: Next.js routes in `src/app`, strings in `messages/`, dev tooling in `scripts/` (`dev.ts`, `dev-proxy.ts`, `seed.ts`, `users.ts`).
-- `playbooks/*.yaml`: sections and prompts per entity type. `sources/`: trusted outlets. `eval/`: golden sets.
-- `infra/` (OpenTofu, `infra/scripts`), `web/` (static landing site), `.github/workflows`.
+Where to change what: `packages/researcher` pipeline `src/pipeline.ts`, `research.ts`, worker `src/worker.ts`,
+severity `severity.ts`, Wikidata `wikidata.ts`; `packages/db` schema `src/schema.ts` (then `pnpm db:generate`),
+queue `src/queue.ts`; `packages/app` routes in `src/app`, strings in `messages/`, dev tooling in `scripts/`
+(`dev.ts`, `dev-proxy.ts`, `seed.ts`, `users.ts`).
 
 Before changing X, read:
 - red lines: `docs/design/red-lines.md`
@@ -42,6 +38,9 @@ Before changing X, read:
 - research prompts, cost, `--frozen-corpus`: `docs/research-cost.md`
 - environments, DNS, mail, deploys: `docs/infrastructure.md`
 - sources and licences: `sources/README.md`
+
+- CI and deploys, environments: `docs/infrastructure.md`. Product decisions (environments, login/signup,
+  content translation, red lines, bands): `docs/design/decisions.md`.
 
 ## Commands (run from the repo root)
 
@@ -69,31 +68,7 @@ or `tofu destroy` on your own.
 Local dev server, URLs, ports and seeded accounts: see README section "Local development
 (worktrees, URLs, accounts)". Pick a random free port in 3000-4000 when 3000 is taken.
 
-### Testing a change that needs a real research run
-
-Iterating on a section's wording: after one real run, `--frozen-corpus` replays the stored
-sources (no planner, no Brave) and only pays notes + extraction; see `docs/research-cost.md`.
-
-Only on the user's word, and say it costs money. Start the app from the worktree you are
-changing, in a terminal outside your sandbox (keys come from `pass-cli`), on a fresh
-DB each time: `KWAZAT_DB_DIR=.data/pglite-checkN pnpm app`, then open a browser on
-`/search?q=...&dev=gloubi`. Restart the server after any migration. Check `lsof -iTCP:<port> -sTCP:LISTEN` first and stop stale servers. A worktree's
-`.data` may hold fake seed data: don't mix it with real runs.
-
-## CI and deploys (`.github/workflows`)
-
-- `ci.yml` (every PR, and first step of the staging deploy): `pnpm install --frozen-lockfile`,
-  `pnpm typecheck`, `pnpm test`, `pnpm --filter @kwazat/app build`; `tofu fmt -check` + `validate`
-  of all three stacks + `bash -n` on `infra/**/*.sh`; web image build + Caddy/header checks.
-  Run `tofu fmt -recursive infra` (and `pnpm --filter @kwazat/app build` for app changes) before pushing.
-- `image.yml`: builds `researcher` and `web` images (amd64), pushed to the Scaleway registry,
-  tagged `sha-<12 chars>`.
-- `deploy-staging.yml`: every merge to `main` (docs-only changes skipped): CI, image, point the
-  jobs at the new digest, run `kwazat-migrate`, free smoke run, deploy web.
-- `deploy-prod.yml`: pushing a `v*` tag on a commit already deployed to staging; waits for the
-  owner's approval (`production` environment), then promotes the same image digest.
-  Tagging is the user's call, never yours.
-- CI does not run OpenTofu: infra changes are planned and applied from the user's laptop.
+Real research run (`--frozen-corpus`, only on the user's word, it costs money): `docs/research-cost.md`.
 
 ## Git and PRs (repo-specific)
 
@@ -105,37 +80,11 @@ DB each time: `KWAZAT_DB_DIR=.data/pglite-checkN pnpm app`, then open a browser 
   `git status` before using `--force`.
 - Commit author is the GitHub noreply address. Check `git status` before `git add`.
 
-## Product decisions worth knowing
-
-- **Environments** (decided 2026-11-18): dev local (PGlite), staging and prod on Scaleway, one
-  project each, same OpenTofu module with different variables, both on Serverless SQL Database in
-  phase 0 (move to Managed PostgreSQL together later, staging first). Never propose different
-  resource types between staging and prod. Domains: `www.kwazat.fyi` is canonical (bare domain
-  and kwazat.com redirect to it), staging is `test.kwazat.fyi`; DNS zones are managed in
-  OpenTofu (registrar is only the registrar).
-- **Login/signup**: `/login` = email + password, then second factor. `/signup` is its own page
-  (email, password twice, live help, then 2FA setup), reached from a "Create account" button on
-  `/login` (email and password travel in a 5-minute encrypted cookie limited to `/signup`) and
-  from the profile menu. Keep signup on its own URL with `new-password` fields: password managers
-  only offer aliases and generators on forms they recognise as signup. Do not merge it back
-  into the login screen.
-- **Content translation** (decided 2026-11-19): alpha content in English with a French UI is fine;
-  machine translation of sensitive sections (convictions, ongoing cases, revelations) is
-  acceptable until the end of the beta, to be raised again before public opening. More languages
-  come one by one, on request. Plan: Wikidata labels first, then cached LLM translation of
-  published facts per (fact, language, source hash); quotes and source titles stay in the
-  original language. Don't block features on this. Details: `docs/design/content-localisation.md`.
-- **Red lines**: not designed yet; the structuring proposal and its open questions are in
-  `docs/design/red-lines.md`. Read it before any red-line work.
-- **Bands** (entity type `band`, same search box as people): sheet, severity ladder (🔴🟠🟡◯, the empty
-  circle is deliberate), planned member-based rating, display names: `docs/design/bands.md`. Keep
-  members' matters out of the group sections and `group_response` structured.
 
 ## Conventions
 
 - Code, comments, docs, commit messages and UI source strings are in English; the UI is localised
-  through `packages/app/messages`. Inclusive wording in user-facing strings (see `~/.claude/CLAUDE.md`).
-- Harness settings: `.claude/settings.json` (read-only allowlist, hook calling `scripts/setup.sh`) and
-  `.claude/launch.json` (dev servers) are shared; personal ones go in the git-ignored
-  `.claude/settings.local.json`. `pnpm app` binds `127.0.0.1` on purpose (`*.localhost` URLs via the
-  dev proxy); the static `web` preview binds `0.0.0.0` (phone-reachable).
+  through `packages/app/messages`. Inclusive wording in user-facing strings (skill `inclusive-writing`).
+- Shared harness settings (read-only allowlist, session hook calling `scripts/setup.sh`, dev-server
+  launch config) are committed; personal ones stay git-ignored. `pnpm app` binds `127.0.0.1` on purpose
+  (`*.localhost` URLs via the dev proxy); the static `web` preview binds `0.0.0.0` (phone-reachable).
