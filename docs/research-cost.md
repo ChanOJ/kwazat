@@ -92,3 +92,15 @@ stored corpus.
   waiting.
 - With `--search-provider anthropic`, search and notes are one call: only the notes reuse
   applies.
+
+
+## Testing a change that needs a real research run
+
+Iterating on a section's wording: after one real run, `--frozen-corpus` replays the stored
+sources (no planner, no Brave) and only pays notes + extraction; see `docs/research-cost.md`.
+
+Only on the user's word, and say it costs money. Start the app from the worktree you are
+changing, in a terminal outside your sandbox (keys come from `pass-cli`), on a fresh
+DB each time: `KWAZAT_DB_DIR=.data/pglite-checkN pnpm app`, then open a browser on
+`/search?q=...&dev=gloubi`. Restart the server after any migration. Check `lsof -iTCP:<port> -sTCP:LISTEN` first and stop stale servers. A worktree's
+`.data` may hold fake seed data: don't mix it with real runs.

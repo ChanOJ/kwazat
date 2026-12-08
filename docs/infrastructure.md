@@ -235,3 +235,19 @@ Detailed click paths will be written in `infra/bootstrap/README.md` when each ph
 
 - Monthly budget thresholds for the staging and prod billing alerts.
 - Should prod run research on a schedule, or only on demand, during phase 0?
+
+
+## CI and deploys (`.github/workflows`)
+
+- `ci.yml` (every PR, and first step of the staging deploy): `pnpm install --frozen-lockfile`,
+  `pnpm typecheck`, `pnpm test`, `pnpm --filter @kwazat/app build`; `tofu fmt -check` + `validate`
+  of all three stacks + `bash -n` on `infra/**/*.sh`; web image build + Caddy/header checks.
+  Run `tofu fmt -recursive infra` (and `pnpm --filter @kwazat/app build` for app changes) before pushing.
+- `image.yml`: builds `researcher` and `web` images (amd64), pushed to the Scaleway registry,
+  tagged `sha-<12 chars>`.
+- `deploy-staging.yml`: every merge to `main` (docs-only changes skipped): CI, image, point the
+  jobs at the new digest, run `kwazat-migrate`, free smoke run, deploy web.
+- `deploy-prod.yml`: pushing a `v*` tag on a commit already deployed to staging; waits for the
+  owner's approval (`production` environment), then promotes the same image digest.
+  Tagging is the user's call, never yours.
+- CI does not run OpenTofu: infra changes are planned and applied from the user's laptop.
