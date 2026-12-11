@@ -75,7 +75,23 @@ every use of a cached page or a stored corpus, so a later opt-out takes effect a
    pnpm research "Rammstein" --type band --sections members_conduct --frozen-corpus --research-model claude-haiku-5-5
    ```
 
-5. When the sources themselves should change (new articles, new queries), rebuild the corpus,
+5. Write the notes with the local Claude Code CLI instead of the API: the notes step (80-85% of
+   the cost) is then billed to the developer's Claude Code subscription, and only Brave and the
+   Haiku steps stay on the API account:
+
+   ```bash
+   pnpm research "Rammstein" --type band --sections members_conduct --notes-backend claude-cli
+   ```
+
+   Local runs by a developer only (`KWAZAT_NOTES_BACKEND=claude-cli` does the same; the worker
+   refuses it). Needs `claude` signed in with a subscription (`claude`, then `/login`, once). The
+   call runs `claude -p --safe-mode` in an empty temporary folder (no CLAUDE.md, skills, hooks, settings or output style) with a minimal environment, the notes system prompt, no tools, no
+   MCP servers or skills, nothing saved, and without `ANTHROPIC_API_KEY` (or it would bill the
+   API). Notes are the same model's, so they are cached and reused like API notes;
+   `section_runs.usage.stages.notes` keeps the token counts with a cost of 0. Not available with
+   `--search-provider anthropic` (search and notes are one API call there).
+
+6. When the sources themselves should change (new articles, new queries), rebuild the corpus,
    bypassing the search and page caches:
 
    ```bash
