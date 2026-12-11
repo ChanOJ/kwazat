@@ -94,12 +94,16 @@ ruleset**:
 
 ## Deployments
 
-Every merge to `main` (except documentation-only changes) runs **Deploy staging**: CI checks,
+**Deploy staging** runs by hand only (GitHub > **Actions** > **Deploy staging** > **Run workflow**,
+branch `main`): merges do not deploy while staging is unused (decided 2026-12-11). It runs CI checks,
 image build, then `infra/scripts/deploy-jobs.sh`, which points both jobs at the new image by
 digest, runs `kwazat-migrate`, then a free identity-only `kwazat-researcher` run. A failed job
-fails the workflow at once; network hiccups and platform interruptions are retried.
+fails the workflow at once; network hiccups and platform interruptions are retried. A run that
+Scaleway leaves `queued` for 15 minutes is stopped and reported as a platform delay (check
+https://status.scaleway.com, then re-run the workflow): see `docs/infrastructure.md`.
 
-**Prod** is deployed by a version tag on a commit of `main` that staging already runs:
+**Prod** is deployed by a version tag on a commit of `main` that staging already runs (run
+**Deploy staging** on that commit first):
 
 ```bash
 git tag -a v0.1.0 -m "First prod release" origin/main
@@ -115,7 +119,7 @@ deployments** > **production** > **Approve and deploy**). It then points the pro
 digest built for that commit (the same image as staging), runs `kwazat-migrate` and the smoke run.
 The `production` environment only accepts `v*` tags and holds its own deploy key.
 
-To redeploy staging by hand: GitHub > **Actions** > **Deploy staging** > **Run workflow**. To run a job
+To run a job
 by hand: Scaleway console > project `kwazat-staging` > **Serverless Jobs** > job > **Run job**.
 
 ## Key expiry

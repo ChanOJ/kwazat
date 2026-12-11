@@ -39,7 +39,7 @@ jobs:
           ok=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow deploy-staging.yml --commit "$sha" \
             --status success --json databaseId --jq 'length')
           [[ "$ok" -gt 0 ]] ||
-            { echo "::error::No successful staging deploy for $sha: tag a commit that staging runs"; exit 1; }
+            { echo "::error::No successful staging deploy for $sha: run Deploy staging on main for it first, or tag a commit that staging runs"; exit 1; }
           echo "image_tag=sha-${sha::12}" >> "$GITHUB_OUTPUT"
           echo "Promoting $sha (image sha-${sha::12}), deployed to staging"
 

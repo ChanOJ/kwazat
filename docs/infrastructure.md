@@ -1,7 +1,7 @@
 # Infrastructure plan — Scaleway
 
-Status (2026-11-19): phases 1 to 5 done — `infra/shared`, staging and prod are applied; every
-merge to `main` deploys staging, and a `v*` tag promotes the same image to prod after approval
+Status (2026-11-19): phases 1 to 5 done — `infra/shared`, staging and prod are applied; staging is
+deployed by running **Deploy staging** by hand (on every merge until 2026-12-11), and a `v*` tag promotes the same image to prod after approval
 (first release, v0.1.0: 2026-11-18). `www.kwazat.fyi` (canonical), `kwazat.fyi`, `kwazat.com`,
 `www.kwazat.com` and `test.kwazat.fyi` are served over HTTPS since 2026-11-19, and kwazat.fyi
 receives mail on Proton Mail (phase 6, see "Mail"). All six phases are done.
@@ -49,7 +49,7 @@ reviewing a finished change.
 | Secrets | Proton Pass via `secrets.env` | Secret Manager (staging) | Secret Manager (prod) |
 | Anthropic key | `dev` key, own workspace + spend limit | `staging` key, own workspace + spend limit | `prod` key, own workspace + spend limit |
 | Hostname | — | `test.kwazat.fyi` | `www.kwazat.fyi` |
-| Deployed by | — | GitHub Actions on merge to `main` | GitHub Actions on a `v*` tag, after manual approval |
+| Deployed by | — | GitHub Actions, run by hand on `main` | GitHub Actions on a `v*` tag, after manual approval |
 
 **Database engine.** Both Scaleway environments use Serverless SQL Database during phase 0:
 there is no steady traffic and it bills usage rather than uptime. When the web app brings
@@ -175,7 +175,8 @@ Dockerfile                 Researcher image (Node 22, pnpm workspace, production
 
 1. **Pull request** — `pnpm typecheck`, `tofu fmt -check`, `tofu validate`, `tofu plan` for
    staging posted as a job summary. No apply.
-2. **Merge to `main`** — build the image, push it as `sha-<commit>`, `tofu apply` staging, run
+2. **Deploy staging, run by hand on `main`** (on every merge until 2026-12-11, when it was made
+   manual because staging was unused and every merge called Scaleway) — build the image, push it as `sha-<commit>`, `tofu apply` staging, run
    the `migrate` job, run a smoke job (`research <known entity> --identity-only`, no paid API).
 3. **Tag `v*`** — GitHub environment `production` with required approval by the owner;
    `tofu apply` prod with the digest already deployed to staging, `migrate`, smoke job.
@@ -192,6 +193,19 @@ later.
 Checks follow the repository rule on false alarms: the smoke job and DNS/HTTPS checks retry
 with backoff to absorb propagation delays, and fail immediately on a real error (non-2xx
 after retries, wrong content, failed migration).
+
+Scaleway sometimes delays job runs for hours (incident "[SERVERLESS JOBS] fr-par - Delay in the
+execution of job runs", 2026-12-10 to 2026-12-11): runs stay `queued`, the start call itself can
+time out after creating a run, and some runs end in `internal_error` ("Container image validation
+internal error"). Every staging deploy from 2026-12-11 11:45 UTC (PR #55) to the fix failed this
+way; nothing in the repository had changed. `deploy-jobs.sh` therefore follows a run created by a
+timed-out start call instead of failing, warns about earlier runs of the job still pending, and
+when a run never leaves `queued` within 15 minutes it says that the platform did not schedule it
+(the image was not tested), stops the run so it cannot start hours later after newer deploys, and
+fails. Check https://status.scaleway.com, then re-run **Deploy staging** once jobs run again.
+Stopping a run can itself fail during such an incident; a stale `kwazat-migrate` run is harmless
+(migrations are forward-only and idempotent), a stale researcher run with overridden arguments
+may cost money: stop it in the console.
 
 ## Code changes needed
 
@@ -245,7 +259,7 @@ Detailed click paths will be written in `infra/bootstrap/README.md` when each ph
   Run `tofu fmt -recursive infra` (and `pnpm --filter @kwazat/app build` for app changes) before pushing.
 - `image.yml`: builds `researcher` and `web` images (amd64), pushed to the Scaleway registry,
   tagged `sha-<12 chars>`.
-- `deploy-staging.yml`: every merge to `main` (docs-only changes skipped): CI, image, point the
+- `deploy-staging.yml`: run by hand on `main` only (merges no longer deploy, 2026-12-11): CI, image, point the
   jobs at the new digest, run `kwazat-migrate`, free smoke run, deploy web.
 - `deploy-prod.yml`: pushing a `v*` tag on a commit already deployed to staging; waits for the
   owner's approval (`production` environment), then promotes the same image digest.

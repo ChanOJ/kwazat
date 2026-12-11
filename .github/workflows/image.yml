@@ -1,5 +1,5 @@
 # Builds the researcher and web images (linux/amd64) and pushes them to the Scaleway registry,
-# tagged with the commit. Called by the staging deploy on every merge to main; can also be run
+# tagged with the commit. Called by the staging deploy (run by hand); can also be run
 # by hand.
 name: Image
 
