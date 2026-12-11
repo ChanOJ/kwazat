@@ -1,13 +1,10 @@
-# Every merge to main: checks, image build, then deployment to staging (jobs point at the new
-# image, kwazat-migrate runs, then a free identity-only smoke run). See infra/README.md.
+# Run by hand (Actions > Deploy staging > Run workflow), from main: checks, image build, then
+# deployment to staging (jobs point at the new image, kwazat-migrate runs, then a free
+# identity-only smoke run). Not run on merges while staging is unused (decided 2026-12-11); a
+# prod release needs a successful run of this workflow on the tagged commit. See infra/README.md.
 name: Deploy staging
 
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
   workflow_dispatch:
 
 permissions:

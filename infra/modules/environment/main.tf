@@ -213,7 +213,7 @@ resource "scaleway_job_definition" "migrate" {
     max_retries = 0
   }
 
-  # The image is deployed by CI after each merge (infra/scripts/deploy-jobs.sh).
+  # The image is deployed by CI, workflows Deploy staging and Deploy prod (infra/scripts/deploy-jobs.sh).
   lifecycle {
     ignore_changes = [image_uri]
   }
@@ -245,7 +245,7 @@ resource "scaleway_job_definition" "researcher" {
     max_retries = 0
   }
 
-  # The image is deployed by CI after each merge (infra/scripts/deploy-jobs.sh).
+  # The image is deployed by CI, workflows Deploy staging and Deploy prod (infra/scripts/deploy-jobs.sh).
   lifecycle {
     ignore_changes = [image_uri]
   }
@@ -290,7 +290,7 @@ resource "scaleway_container" "web" {
     KWAZAT_ENV = var.env == "prod" ? "prod" : "test"
   }
 
-  # The image is deployed by CI after each merge (infra/scripts/deploy-web.sh).
+  # The image is deployed by CI, workflows Deploy staging and Deploy prod (infra/scripts/deploy-web.sh).
   lifecycle {
     ignore_changes = [image]
   }
