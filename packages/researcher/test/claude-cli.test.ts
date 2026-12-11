@@ -50,9 +50,24 @@ test("a CLI error result (not signed in, quota) fails the section", () => {
   assert.throws(() => parseCliOutput("not json", "m"), /Unexpected output/);
 });
 
-test("notes backend: api by default, claude-cli on request, refused with Claude's web tools", () => {
-  assert.equal(resolveConfig().notesBackend, "api");
-  assert.equal(resolveConfig({ notesBackend: "claude-cli" }).notesBackend, "claude-cli");
-  assert.throws(() => resolveConfig({ notesBackend: "other" }), /Invalid notes backend/);
-  assert.throws(() => resolveConfig({ notesBackend: "claude-cli", searchProvider: "anthropic" }), /other than anthropic/);
+test("LLM backend: api by default, claude-cli on request, refused with Claude's web tools", () => {
+  assert.equal(resolveConfig().llmBackend, "api");
+  assert.equal(resolveConfig({ llmBackend: "claude-cli" }).llmBackend, "claude-cli");
+  assert.throws(() => resolveConfig({ llmBackend: "other" }), /Invalid LLM backend/);
+  assert.throws(() => resolveConfig({ llmBackend: "claude-cli", searchProvider: "anthropic" }), /other than anthropic/);
+});
+
+test("a JSON schema is passed to the CLI and its structured output returned", async () => {
+  const schema = { type: "object", properties: { read: { type: "array" } } };
+  let args: string[] = [];
+  const run: CliRunner = async (a) => {
+    args = a;
+    return JSON.stringify({ is_error: false, result: "", structured_output: { read: [2, 1] }, modelUsage: { "claude-haiku-5-5": {} } });
+  };
+  const result = await callClaudeCli({ ...request, model: "claude-haiku-5-5", schema }, run);
+  assert.deepEqual(JSON.parse(args[args.indexOf("--json-schema") + 1]!), schema);
+  assert.deepEqual(result.structured, { read: [2, 1] });
+  // Without structured_output, the JSON text result is parsed.
+  const fallback = await callClaudeCli({ ...request, schema }, async () => JSON.stringify({ is_error: false, result: '{"read":[3]}' }));
+  assert.deepEqual(fallback.structured, { read: [3] });
 });

@@ -54,11 +54,16 @@ export type Doc = SearchResult & {
 };
 
 async function jsonCall<T>(
-  model: string,
+  config: RunConfig,
   system: string,
   user: string,
   schema: Record<string, unknown>,
 ): Promise<{ data: T; usage: Usage }> {
+  const model = config.extractModel;
+  if (config.llmBackend === "claude-cli") {
+    const cli = await callClaudeCli({ model, effort: "low", system, user, schema });
+    return { data: cli.structured as T, usage: cli.usage };
+  }
   const message = await client.beta.messages.create({
     model,
     max_tokens: 4000,
@@ -116,7 +121,7 @@ developments first (final decisions, appeals, latest status), then the history.`
 async function planQueries(section: ResearchSection, subject: SubjectContext, sources: SourceSelection, n: number, config: RunConfig) {
   const today = new Date().toISOString().slice(0, 10);
   return jsonCall<{ queries: PlannedQuery[] }>(
-    config.extractModel,
+    config,
     PLAN_SYSTEM,
     `Subject:\n${subjectBlock(subject)}\n\nSection: ${section.title}\n${searchTopicOf(section)}${countryContext(sources)}\n\n` +
       `Write exactly ${n} distinct queries. Today's date: ${today}`,
@@ -157,7 +162,7 @@ function docHeader(d: Listed): string {
 async function triage(section: ResearchSection, subject: SubjectContext, docs: Listed[], n: number, config: RunConfig) {
   const list = docs.map((d) => `${docHeader(d)}\n${d.url}\n${d.snippet}`).join("\n\n");
   return jsonCall<{ read: number[] }>(
-    config.extractModel,
+    config,
     "You select which search results are worth reading in full for a factual research task.",
     `Subject: ${subject.label}${subject.description ? ` (${subject.description})` : ""}\nSection: ${section.title}\n` +
       `${searchTopicOf(section)}\n\nPick up to ${n} results most likely to contain the key facts, most useful first. ` +
@@ -213,7 +218,7 @@ async function writeNotes(playbook: Playbook, section: ResearchSection, subject:
     `Subject (make sure every finding is about this exact person or group, not a homonym):\n${subjectBlock(subject)}\n\n` +
     `Section: ${section.title}\n${section.instructions}${countryContext(sources)}\n\nToday's date: ${today}\n\n` +
     `<documents>\n${docs.map(docBlock).join("\n")}\n</documents>`;
-  if (config.notesBackend === "claude-cli") {
+  if (config.llmBackend === "claude-cli") {
     const cli = await callClaudeCli({ model, effort: config.researchEffort, system, user });
     return { notes: cli.text, usage: cli.usage, model: cli.model };
   }
@@ -302,8 +307,7 @@ export async function gatherCorpus(
     const { results, cached } = await cachedSearch(deps.db, provider, query, {
       ttlDays: deps.ttls.searchDays,
       refresh: deps.refresh,
-      // Provider rate limits (1 request/s): wait only between calls actually sent.
-      beforeCall: paid > 0 ? () => new Promise((r) => setTimeout(r, 1100)) : undefined,
+      // Provider rate limits are handled by the provider itself, across parallel sections.
     });
     if (!cached) paid++;
     // 3. Filter and deduplicate.

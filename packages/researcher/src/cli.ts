@@ -1,7 +1,10 @@
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { openDb, type Db } from "@kwazat/db";
 import { searchKnownEntities, wikidataCandidates } from "./names.ts";
-import { addUsage, describeConfig, emptyUsage, formatCost, resolveConfig } from "./claude.ts";
+import { addUsage, describeConfig, emptyUsage, formatCost, resolveConfig, type Usage } from "./claude.ts";
 import { runEval } from "./eval.ts";
 import { updateIndices } from "./indices.ts";
 import { checkAccess } from "./access.ts";
@@ -12,15 +15,19 @@ import { renderSheet } from "./sheet.ts";
 import { summarizeTrust, updateTrust } from "./trusttxt.ts";
 
 const RUN_OPTIONS =
-  "[--research-model M] [--extract-model M] [--effort low|medium|high] [--max-searches N] [--max-fetches N] [--source-mode auto|restricted|preferred] [--search-provider brave|brave-context|anthropic] [--notes-backend api|claude-cli]";
+  "[--research-model M] [--extract-model M] [--effort low|medium|high] [--max-searches N] [--max-fetches N] [--source-mode auto|restricted|preferred] [--search-provider brave|brave-context|anthropic] [--llm-backend api|claude-cli]";
 const USAGE = `Usage:
-  research <name|Q-id> [--type person|band] [--pick N] [--sections a,b] [--force] [--frozen-corpus | --refresh-corpus] [--identity-only] ${RUN_OPTIONS}
+  research <name|Q-id> | --names-file F [--concurrency N] [--type person|band] [--pick N] [--sections a,b] [--force] [--frozen-corpus | --refresh-corpus] [--identity-only] ${RUN_OPTIONS}
       --force           re-run notes and extraction even when up to date (the stored corpus is reused)
       --frozen-corpus   dev replay: reuse the stored corpus, never call the planner or the search provider
                         (also KWAZAT_FROZEN_CORPUS=1)
       --refresh-corpus  gather the corpus again (planner, search, triage, fetch), bypassing the caches
-      --notes-backend claude-cli  write the notes with the local \`claude -p\` (Claude Code subscription)
-                        instead of the API; local runs only (also KWAZAT_NOTES_BACKEND)
+      --llm-backend claude-cli  every Claude call (plan, triage, notes, extraction) through the local
+                        \`claude -p\` (Claude Code subscription) instead of the API; local runs only
+                        (also KWAZAT_LLM_BACKEND)
+      --names-file F    research every subject of F (one name or Q-id per line, # comments),
+                        --concurrency N subjects at a time (default 1); create the stop file it
+                        prints to start no new subject
   sheet <name|Q-id> [--type person|band] [--pick N] [--all]
   lookup <name> [--type person|band]  (name search: known entities, then cached Wikidata candidates)
   migrate                      (applies pending database migrations; run once per deploy)
@@ -46,7 +53,9 @@ const { positionals, values } = parseArgs({
     "max-fetches": { type: "string" },
     "source-mode": { type: "string" },
     "search-provider": { type: "string" },
-    "notes-backend": { type: "string" },
+    "llm-backend": { type: "string" },
+    "names-file": { type: "string" },
+    concurrency: { type: "string" },
     "identity-only": { type: "boolean", default: false },
     all: { type: "boolean", default: false },
     only: { type: "string" },
@@ -63,7 +72,7 @@ const config = resolveConfig({
   maxFetches: values["max-fetches"],
   sourceMode: values["source-mode"],
   searchProvider: values["search-provider"],
-  notesBackend: values["notes-backend"],
+  llmBackend: values["llm-backend"],
 });
 const sectionFilter = values.sections?.split(",").map((s) => s.trim());
 const refreshCorpus = values["refresh-corpus"];
@@ -105,11 +114,85 @@ function assertApiKey() {
         "Pass (vault Kwazat, item brave-search-api-key) and uncomment its line in secrets.env, or use --search-provider anthropic.",
     );
   }
-  if (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN) return;
+  if (config.llmBackend === "claude-cli" || process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN) return;
   throw new Error(
     "ANTHROPIC_API_KEY is not set. Run through the root scripts (pnpm research / pnpm eval), which inject it " +
       "from Proton Pass via secrets.env, or export it in CI from the repository secrets.",
   );
+}
+
+type Outcome = Awaited<ReturnType<typeof runSection>>;
+
+/** Model tokens of a usage, for runs billed to a subscription (cost 0) as well as API runs. */
+const formatTokens = (u: Usage) =>
+  `${Math.round((u.inputTokens + u.cacheWriteTokens + u.cacheReadTokens) / 1000)}k tokens in, ${Math.round(u.outputTokens / 1000)}k out`;
+
+function describeOutcome(outcome: Outcome): string {
+  if (outcome.status === "skipped") return `skipped (${outcome.reason})`;
+  if (outcome.status === "failed") return `FAILED: ${outcome.error}`;
+  return (
+    `${outcome.corpusReused ? "corpus reused, " : ""}${outcome.notesReused ? "notes reused, " : ""}${outcome.facts} facts, ${outcome.relations} relations (${outcome.needsReview} to review) · ` +
+    `${formatCost(outcome.usage)} · ${formatTokens(outcome.usage)} · ${(outcome.durationMs / 1000).toFixed(0)}s`
+  );
+}
+
+/**
+ * Research a list of subjects, `concurrency` at a time, in this one process (PGlite accepts a
+ * single process; its queries are serialized, the waits on Claude and the search provider are
+ * not). Each subject's sections run one after the other. Creating the stop file lets the subjects
+ * in progress finish and starts no new one.
+ */
+async function researchBatch(db: Db, playbook: ReturnType<typeof loadPlaybook>, registry: ReturnType<typeof loadRegistry>, file: string, concurrency: number) {
+  if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error(`Invalid --concurrency "${values.concurrency}"`);
+  const subjects = readFileSync(file, "utf8")
+    .split("\n")
+    .map((l) => l.replace(/#.*/, "").trim())
+    .filter(Boolean);
+  assertApiKey();
+  const stopFile = join(tmpdir(), "kwazat-research.stop");
+  rmSync(stopFile, { force: true });
+  console.error(`Config: ${describeConfig(config)} · ${subjects.length} subjects, ${concurrency} at a time`);
+  console.error(`To stop after the subjects in progress: touch ${stopFile}`);
+  const started = Date.now();
+  let total = emptyUsage();
+  let next = 0;
+  let done = 0;
+  const problems: string[] = [];
+
+  async function one(subject: string) {
+    const resolved = await resolve(db, playbook, subject);
+    if (resolved.kind !== "resolved") {
+      problems.push(`${subject}: ${resolved.kind === "ambiguous" ? "ambiguous, use its Q-id" : "not found"}`);
+      return;
+    }
+    const entity = await upsertEntity(db, resolved.wikidataId, playbook.entity_type as "person" | "band"); // checked by main()
+    let usage = emptyUsage();
+    for (const section of selectSections(playbook.sections)) {
+      const outcome = await runSection(db, entity, playbook, section, config, registry, { force: values.force, frozenCorpus, refreshCorpus });
+      console.error(`\n[${entity.label}] ${section.id}: ${describeOutcome(outcome)}`);
+      if (outcome.status === "failed") problems.push(`${entity.label} ${section.id}: ${outcome.error}`);
+      if (outcome.status !== "skipped") usage = addUsage(usage, outcome.usage);
+    }
+    total = addUsage(total, usage);
+    done++;
+    const minutes = ((Date.now() - started) / 60_000).toFixed(0);
+    console.error(`\n== ${entity.label} done (${done}/${subjects.length}, ${minutes} min): ${formatCost(usage)} · ${formatTokens(usage)} · run total ${formatTokens(total)}`);
+  }
+
+  async function lane() {
+    while (next < subjects.length && !existsSync(stopFile)) {
+      const subject = subjects[next++]!;
+      try {
+        await one(subject);
+      } catch (err) {
+        problems.push(`${subject}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, subjects.length) }, lane));
+  console.error(`\nDone: ${done} of ${subjects.length} subjects · ${formatCost(total)} · ${formatTokens(total)}`);
+  if (existsSync(stopFile)) console.error(`Stopped by ${stopFile}`);
+  for (const p of problems) console.error(`  ! ${p}`);
 }
 
 async function main() {
@@ -180,6 +263,14 @@ async function main() {
   if (playbook.entity_type !== "person" && playbook.entity_type !== "band") throw new Error(`Playbook "${playbook.id}" is not supported yet`);
   const registry = loadRegistry();
   const db = await openDb();
+  if (command === "research" && values["names-file"]) {
+    try {
+      await researchBatch(db, playbook, registry, values["names-file"], Number(values.concurrency ?? 1));
+    } finally {
+      await db.close();
+    }
+    return;
+  }
   const wikidataId = await resolveOrExit(db, playbook);
   try {
     if (command === "sources") {
@@ -229,16 +320,10 @@ async function main() {
           frozenCorpus,
           refreshCorpus,
         });
-        if (outcome.status === "skipped") console.error(`skipped (${outcome.reason})`);
-        else if (outcome.status === "failed") console.error(`FAILED: ${outcome.error}`);
-        else
-          console.error(
-            `${outcome.corpusReused ? "corpus reused, " : ""}${outcome.notesReused ? "notes reused, " : ""}${outcome.facts} facts, ${outcome.relations} relations (${outcome.needsReview} to review) · ` +
-              `${formatCost(outcome.usage)} · ${(outcome.durationMs / 1000).toFixed(0)}s`,
-          );
+        console.error(describeOutcome(outcome));
         if (outcome.status !== "skipped") total = addUsage(total, outcome.usage);
       }
-      console.error(`Total estimated cost: ${formatCost(total)}`);
+      console.error(`Total: ${formatCost(total)} · ${formatTokens(total)}`);
     }
     console.log(renderSheet(await loadSheet(db, entity.id), playbook, { includeUnreviewed: true }));
   } finally {

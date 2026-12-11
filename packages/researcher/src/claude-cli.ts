@@ -1,6 +1,7 @@
 /**
- * Notes through the local Claude Code CLI (`claude -p`) instead of the API: for local research
- * runs by a developer signed in to Claude Code with a subscription, billed to that subscription.
+ * Claude calls through the local Claude Code CLI (`claude -p`) instead of the API: for local
+ * research runs by a developer signed in to Claude Code with a subscription, billed to that
+ * subscription (`--llm-backend claude-cli`).
  * Never used by the worker in staging or production, which keeps the API key.
  *
  * The call is isolated from the developer's own Claude Code setup: an empty working directory
@@ -14,8 +15,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { emptyUsage, type Effort, type Usage } from "./claude.ts";
 
-export type CliRequest = { model: string; effort: Effort; system: string; user: string };
-export type CliResult = { text: string; usage: Usage; model: string };
+export type CliRequest = {
+  model: string;
+  effort: Effort;
+  system: string;
+  user: string;
+  /** JSON Schema of a structured answer, validated by the CLI (see `structured`). */
+  schema?: Record<string, unknown>;
+};
+export type CliResult = { text: string; usage: Usage; model: string; structured?: unknown };
 
 /** Runs the CLI with arguments and stdin, returns its stdout. Replaced in tests. */
 export type CliRunner = (args: string[], stdin: string, options: { cwd: string; env: Record<string, string> }) => Promise<string>;
@@ -37,6 +45,7 @@ export function cliArgs(req: CliRequest): string[] {
     "--strict-mcp-config",
     "--disable-slash-commands",
     "--no-session-persistence",
+    ...(req.schema ? ["--json-schema", JSON.stringify(req.schema)] : []),
   ];
 }
 
@@ -73,6 +82,7 @@ type CliJson = {
   is_error?: boolean;
   usage?: { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number };
   modelUsage?: Record<string, unknown>;
+  structured_output?: unknown;
 };
 
 /** Parses the CLI's JSON result. Cost is 0: the subscription pays, not the API account. */
@@ -95,13 +105,22 @@ export function parseCliOutput(stdout: string, requestedModel: string): CliResul
     cacheReadTokens: u.cache_read_input_tokens ?? 0,
   };
   const model = Object.keys(data.modelUsage ?? {})[0] ?? requestedModel;
-  return { text: data.result.trim(), usage, model };
+  return { text: data.result.trim(), usage, model, structured: data.structured_output };
 }
 
 export async function callClaudeCli(req: CliRequest, run: CliRunner = spawnRunner): Promise<CliResult> {
-  const cwd = await mkdtemp(join(tmpdir(), "kwazat-notes-"));
+  const cwd = await mkdtemp(join(tmpdir(), "kwazat-claude-"));
   try {
-    return parseCliOutput(await run(cliArgs(req), req.user, { cwd, env: cliEnv() }), req.model);
+    const result = parseCliOutput(await run(cliArgs(req), req.user, { cwd, env: cliEnv() }), req.model);
+    if (req.schema && result.structured === undefined) {
+      // Older CLIs put the JSON in the text result only.
+      try {
+        result.structured = JSON.parse(result.text);
+      } catch {
+        throw new Error(`claude -p returned no structured output: ${result.text.slice(0, 200)}`);
+      }
+    }
+    return result;
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

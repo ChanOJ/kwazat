@@ -75,21 +75,35 @@ every use of a cached page or a stored corpus, so a later opt-out takes effect a
    pnpm research "Rammstein" --type band --sections members_conduct --frozen-corpus --research-model claude-haiku-5-5
    ```
 
-5. Write the notes with the local Claude Code CLI instead of the API: the notes step (80-85% of
-   the cost) is then billed to the developer's Claude Code subscription, and only Brave and the
-   Haiku steps stay on the API account:
+5. Run every Claude call (plan, triage, notes, extraction) through the local Claude Code CLI
+   instead of the API: they are then billed to the developer's Claude Code subscription, and only
+   the search provider (Brave) stays paid:
 
    ```bash
-   pnpm research "Rammstein" --type band --sections members_conduct --notes-backend claude-cli
+   pnpm research "Rammstein" --type band --sections members_conduct --llm-backend claude-cli
    ```
 
-   Local runs by a developer only (`KWAZAT_NOTES_BACKEND=claude-cli` does the same; the worker
-   refuses it). Needs `claude` signed in with a subscription (`claude`, then `/login`, once). The
-   call runs `claude -p --safe-mode` in an empty temporary folder (no CLAUDE.md, skills, hooks, settings or output style) with a minimal environment, the notes system prompt, no tools, no
-   MCP servers or skills, nothing saved, and without `ANTHROPIC_API_KEY` (or it would bill the
-   API). Notes are the same model's, so they are cached and reused like API notes;
-   `section_runs.usage.stages.notes` keeps the token counts with a cost of 0. Not available with
-   `--search-provider anthropic` (search and notes are one API call there).
+   Local runs by a developer only (`KWAZAT_LLM_BACKEND=claude-cli` does the same; the worker
+   refuses it). Needs `claude` signed in with a subscription (`claude`, then `/login`, once; check
+   with `claude auth status`: `authMethod` must be `claude.ai`, not the Console). Each call runs
+   `claude -p --safe-mode` in an empty temporary folder (no CLAUDE.md, skills, hooks, settings or
+   output style), with an allowlisted environment (no `ANTHROPIC_API_KEY`, or it would bill the
+   API, and nothing from a calling agent session), our system prompt, no tools or MCP servers,
+   nothing saved; structured steps pass their schema with `--json-schema`. Results are the same
+   models', so they are cached and reused like API results; `section_runs.usage` keeps the token
+   counts with a cost of 0. Not available with `--search-provider anthropic`. Watch the plan's
+   limits during long runs: if "extra usage" is enabled on the account, going past them is billed.
+
+   Several subjects in parallel, in one process (PGlite accepts a single process):
+
+   ```bash
+   pnpm research --names-file subjects.txt --concurrency 4 --llm-backend claude-cli
+   ```
+
+   One name or Q-id per line (`#` comments); prefer Q-ids, an ambiguous name is skipped. Each
+   subject's sections run in order; the log prints tokens per section and per subject. Brave
+   requests are spaced for the whole process (`KWAZAT_BRAVE_MIN_INTERVAL_MS`, default 1100). The
+   run prints a stop file: creating it lets the subjects in progress finish and starts no new one.
 
 6. When the sources themselves should change (new articles, new queries), rebuild the corpus,
    bypassing the search and page caches:
