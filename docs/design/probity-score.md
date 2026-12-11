@@ -24,6 +24,12 @@ latest official stage and its press stage (a fresh investigation does not erase 
 investigations), except after an acquittal, where it is 0.
 Related recovery orders (e.g. repaying the European Parliament) are part of the matter.
 
+**Acts of state** (decided 2026-12-11): a military or intelligence operation decided by a head of
+state or government in office is a political decision, not a matter of personal probity: shown,
+not scored, whatever its gravity (users judge it through their own red lines). It is scored only
+if a court charges or convicts the person for it; the people who carried it out are judged on
+their own sheets.
+
 ## 2. Formula
 
 ```
