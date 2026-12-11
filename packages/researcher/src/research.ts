@@ -35,6 +35,7 @@ import { callClaudeCli } from "./claude-cli.ts";
 import type { Db } from "@kwazat/db";
 import { cachedFetch, cachedSearch, type CacheTtls, type PageFetcher } from "./cache.ts";
 import { Fetcher, type FetchOutcome, type FetchStatus } from "./fetcher.ts";
+import { LONG_PAGE_CHARS, SentenceDedup, relevantText, subjectNames, trimDocs } from "./passages.ts";
 import type { Playbook, ResearchSection } from "./playbook.ts";
 import { createSearchProvider, type SearchProvider, type SearchResult } from "./search/index.ts";
 import { hostOf, isExcluded, lookupSource, type Registry, type SourceSelection } from "./sources.ts";
@@ -51,6 +52,8 @@ export type Doc = SearchResult & {
   /** Why the page may not be read in full (publisher opt-out, robots.txt...), null if it may. */
   refusal: string | null;
   fetch: FetchOutcome | null;
+  /** Earlier documents whose sentences this one repeats (dropped here, see passages.ts). */
+  repeats?: number[];
 };
 
 async function jsonCall<T>(
@@ -180,9 +183,12 @@ Scope: ${playbook.scope}
 Editorial rules:
 ${playbook.style}
 
-You are given web search results (titles and snippets) and, for some of them, the full public
-text of the page. Some publishers refuse AI processing of their pages: for those you only have
-the search engine's title and snippets, which you may use as sources.
+You are given web search results (titles and snippets) and, for some of them, the public text
+of the page. Some publishers refuse AI processing of their pages: for those you only have the
+search engine's title and snippets, which you may use as sources. To save space, long pages keep
+only the passages about the subject ("[...]" marks a cut), and sentences already given by an
+earlier document are removed: the "repeats" attribute lists those documents, so this document
+supports what they say in those sentences too.
 
 Method:
 - Use only the documents provided. Do not add knowledge of your own.
@@ -206,18 +212,25 @@ function docBlock(d: Doc): string {
     .join("\n");
   return (
     `<document index="${d.index}" url="${d.url}" outlet="${d.siteName ?? hostOf(d.url)}" ` +
-    `source="${d.tierLabel}" published="${d.publishedAt ?? "unknown"}" content="${content}">\n${body}\n</document>`
+    `source="${d.tierLabel}" published="${d.publishedAt?.slice(0, 10) ?? "unknown"}" content="${content}"` +
+    `${d.repeats?.length ? ` repeats="${d.repeats.join(" ")}"` : ""}>\n${body}\n</document>`
+  );
+}
+
+/** The notes request: subject, section, and the documents trimmed by `trimDocs`. */
+export function notesPrompt(section: ResearchSection, subject: SubjectContext, sources: SourceSelection, docs: Doc[]): string {
+  const today = new Date().toISOString().slice(0, 10);
+  return (
+    `Subject (make sure every finding is about this exact person or group, not a homonym):\n${subjectBlock(subject)}\n\n` +
+    `Section: ${section.title}\n${section.instructions}${countryContext(sources)}\n\nToday's date: ${today}\n\n` +
+    `<documents>\n${trimDocs(docs, subject).map(docBlock).join("\n")}\n</documents>`
   );
 }
 
 async function writeNotes(playbook: Playbook, section: ResearchSection, subject: SubjectContext, sources: SourceSelection, docs: Doc[], config: RunConfig) {
   const model = config.researchModel;
-  const today = new Date().toISOString().slice(0, 10);
   const system = NOTES_SYSTEM(playbook);
-  const user =
-    `Subject (make sure every finding is about this exact person or group, not a homonym):\n${subjectBlock(subject)}\n\n` +
-    `Section: ${section.title}\n${section.instructions}${countryContext(sources)}\n\nToday's date: ${today}\n\n` +
-    `<documents>\n${docs.map(docBlock).join("\n")}\n</documents>`;
+  const user = notesPrompt(section, subject, sources, docs);
   if (config.llmBackend === "claude-cli") {
     const cli = await callClaudeCli({ model, effort: config.researchEffort, system, user });
     return { notes: cli.text, usage: cli.usage, model: cli.model };
@@ -406,4 +419,17 @@ export const GATHER_FINGERPRINT = fingerprint([
 ]);
 
 /** Fingerprint of the notes prompts and logic, part of the notes key. */
-export const NOTES_FINGERPRINT = fingerprint([NOTES_SYSTEM, docBlock, writeNotes, hydrateCorpus, notesFromDocs, trimRefused]);
+export const NOTES_FINGERPRINT = fingerprint([
+  NOTES_SYSTEM,
+  docBlock,
+  notesPrompt,
+  writeNotes,
+  hydrateCorpus,
+  notesFromDocs,
+  trimRefused,
+  trimDocs,
+  relevantText,
+  subjectNames,
+  SentenceDedup,
+  LONG_PAGE_CHARS,
+]);
