@@ -71,7 +71,9 @@ export async function braveGet(url: URL, key: string): Promise<unknown> {
         url.searchParams.delete("country");
         continue;
       }
-      throw new Error(`Brave Search ${res.status}: ${body.slice(0, 200)}`);
+      // 402: the month's spending reached the dashboard's limit (even with prepaid credit left).
+      const hint = res.status === 402 ? " (monthly spending limit on the Brave dashboard, see docs/research-cost.md)" : "";
+      throw new Error(`Brave Search ${res.status}: ${body.slice(0, 200)}${hint}`);
     }
     return res.json();
   }

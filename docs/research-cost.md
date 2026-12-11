@@ -183,6 +183,14 @@ every use of a cached page or a stored corpus, so a later opt-out takes effect a
    requests are spaced for the whole process (`KWAZAT_BRAVE_MIN_INTERVAL_MS`, default 1100). The
    run prints a stop file: creating it lets the subjects in progress finish and starts no new one.
 
+   Brave bills from prepaid credit, under a monthly spending limit set on the Brave dashboard
+   ("Usage by plan", "Credits used this month: $X / $limit"). The two are separate: once the
+   month's spending reaches the limit, every query fails with `402` "Usage limit exceeded" even
+   with credit left, and the sections in progress fail (2026-12-11: the $5 default limit stopped
+   a run with credit remaining). Before a batch, check that credit and the month's remaining
+   limit both cover it (about 30 queries, $0.15, per person for the four legal sections); raise
+   the limit on the dashboard, then rerun only the failed sections with `--sections`.
+
 6. When the sources themselves should change (new articles, new queries), rebuild the corpus,
    bypassing the search and page caches:
 
