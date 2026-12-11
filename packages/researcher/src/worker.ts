@@ -9,7 +9,7 @@ import { and, claim, complete, desc, enqueue, eq, fail, inArray, jobs, requeueSt
 import { resolveConfig, type RunConfig } from "./claude.ts";
 import { estimateSeconds, medianSeconds, progressEstimate, type SectionProgress } from "./progress.ts";
 import { loadPlaybook, type ResearchSection } from "./playbook.ts";
-import { runSection, upsertEntity } from "./pipeline.ts";
+import { newGroupWork, runSection, upsertEntity } from "./pipeline.ts";
 import { loadRegistry } from "./sources.ts";
 
 export const RESEARCH_JOB = "research";
@@ -56,8 +56,9 @@ export async function runResearchJob(db: Db, payload: ResearchPayload, log: (lin
   const registry = loadRegistry();
   const sections = playbook.sections.filter((s): s is ResearchSection => s.method === "research");
   const outcomes: Record<string, string> = {};
+  const groupWork = newGroupWork();
   for (const section of sections) {
-    const outcome = await runSection(db, entity, playbook, section, config, registry);
+    const outcome = await runSection(db, entity, playbook, section, config, registry, { groupWork });
     outcomes[section.id] = outcome.status;
     log(`  ${section.id}: ${outcome.status}${outcome.status === "failed" ? ` (${outcome.error})` : ""}`);
   }

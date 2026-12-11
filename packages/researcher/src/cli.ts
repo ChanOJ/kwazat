@@ -8,8 +8,8 @@ import { addUsage, describeConfig, emptyUsage, formatCost, resolveConfig, type U
 import { runEval } from "./eval.ts";
 import { updateIndices } from "./indices.ts";
 import { checkAccess } from "./access.ts";
-import { loadPlaybook, type ResearchSection } from "./playbook.ts";
-import { countryCodesOf, findEntityByWikidataId, loadSheet, resolve, runSection, subjectOf, upsertEntity } from "./pipeline.ts";
+import { gatherUnit, loadPlaybook, type ResearchSection } from "./playbook.ts";
+import { countryCodesOf, findEntityByWikidataId, loadSheet, newGroupWork, resolve, runSection, subjectOf, upsertEntity } from "./pipeline.ts";
 import { planSection } from "./research.ts";
 import { loadRegistry, selectSources } from "./sources.ts";
 import { renderSheet } from "./sheet.ts";
@@ -165,7 +165,12 @@ async function planSubjects(db: Db, playbook: ReturnType<typeof loadPlaybook>, r
     const subject = subjectOf(entity);
     console.log(`\n# ${entity.label} (${resolved.wikidataId})`);
     let leadsShown = false;
-    for (const section of selectSections(playbook.sections)) {
+    // A corpus group is planned once, for all its sections.
+    const planned = new Set<string>();
+    for (const member of selectSections(playbook.sections)) {
+      const { section, config: unitConfig } = gatherUnit(playbook, member, config);
+      if (planned.has(section.id)) continue;
+      planned.add(section.id);
       const sources = selectSources(registry, {
         countryCodes: countryCodesOf(entity),
         types: section.source_types,
@@ -173,7 +178,7 @@ async function planSubjects(db: Db, playbook: ReturnType<typeof loadPlaybook>, r
         mode: config.sourceMode,
         skipUnreachable: false,
       });
-      const out = await planSection(section, subject, config, sources, { log: (line) => console.error(`  ${line}`) });
+      const out = await planSection(section, subject, unitConfig, sources, { log: (line) => console.error(`  ${line}`) });
       total = Object.values(out.stages).reduce(addUsage, total);
       if (out.allLeads && !leadsShown) {
         leadsShown = true;
@@ -212,8 +217,9 @@ async function researchBatch(db: Db, playbook: ReturnType<typeof loadPlaybook>, 
     }
     const entity = await upsertEntity(db, resolved.wikidataId, playbook.entity_type as "person" | "band"); // checked by main()
     let usage = emptyUsage();
+    const groupWork = newGroupWork();
     for (const section of selectSections(playbook.sections)) {
-      const outcome = await runSection(db, entity, playbook, section, config, registry, { force: values.force, frozenCorpus, refreshCorpus });
+      const outcome = await runSection(db, entity, playbook, section, config, registry, { force: values.force, frozenCorpus, refreshCorpus, groupWork });
       console.error(`\n[${entity.label}] ${section.id}: ${describeOutcome(outcome)}`);
       if (outcome.status === "failed") problems.push(`${entity.label} ${section.id}: ${outcome.error}`);
       if (outcome.status !== "skipped") usage = addUsage(usage, outcome.usage);
@@ -333,7 +339,12 @@ async function main() {
       // Free: shows which sources each section would use for this subject (no LLM call).
       const entity = await upsertEntity(db, wikidataId, playbook.entity_type);
       console.log(`${entity.label} (${wikidataId}) · countries: ${countryCodesOf(entity).join(", ") || "none on Wikidata"}`);
-      for (const section of selectSections(playbook.sections)) {
+      const listed = new Set<string>();
+      for (const member of selectSections(playbook.sections)) {
+        // A grouped section searches its corpus group's sources.
+        const { section } = gatherUnit(playbook, member, config);
+        if (listed.has(section.id)) continue;
+        listed.add(section.id);
         const sel = selectSources(registry, {
           countryCodes: countryCodesOf(entity),
           types: section.source_types,
@@ -369,9 +380,11 @@ async function main() {
       assertApiKey();
       console.error(`Config: ${describeConfig(config)}${frozenCorpus ? " · frozen corpus" : refreshCorpus ? " · refresh corpus" : ""}`);
       let total = emptyUsage();
+      const groupWork = newGroupWork();
       for (const section of selectSections(playbook.sections)) {
         process.stderr.write(`  ${section.id}... `);
         const outcome = await runSection(db, entity, playbook, section, config, registry, {
+          groupWork,
           force: values.force,
           frozenCorpus,
           refreshCorpus,

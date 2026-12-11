@@ -30,7 +30,8 @@ sections. `matter_leads` lists the kinds a section takes, most relevant first (`
 `criminal_case`, `complaint`, `civil`, `regulatory`, `accusation`, `controversy`), so that the
 sections do not all spend their budget on the same best-known affair. The planner takes its
 leads in that order, one query each, until the budget is used (the list stops 3 leads past it,
-for those it skips as off-topic), and keeps the last queries (up to 2, 1 with a budget under 6)
+for those it skips as off-topic), and keeps the last queries (up to 4 with a budget of 12 or
+more, 2 from 6, 1 under 6)
 for older or less-known matters Wikipedia may not name, one per kind of the section: older
 convictions (convictions section only), complaints against the subject, civil suits, regulator
 sanctions. Leads are never sources: Wikipedia stays excluded from the search results.
@@ -49,6 +50,30 @@ Check what the planner would search, without searching (free with `--llm-backend
 ```bash
 pnpm plan Q329 --sections convictions,ongoing_cases --llm-backend claude-cli
 ```
+
+## Corpus groups: the legal sections share one corpus and one notes call
+
+Sections with the same `corpus_group` (playbook `corpus_groups`; for people, `legal`:
+convictions, ongoing cases, investigative revelations, civil/administrative/regulatory
+matters) are gathered once: one plan with the group's topic, leads and budget (20 searches,
+10 pages), one corpus stored under the group id, and one notes call whose instructions hold one
+part per member under its title. Each section then extracts from its own part
+(`notesPart` in `claude.ts`; notes without the heading are used whole). The first section of a
+subject to run pays the gathering and the notes; the others reuse them from the database, or
+from the run's memory under `--force` or `--refresh-corpus`.
+
+Why (`eval/reports/probity-missed-matters-2026-12-11.md`, local): each legal section planned on
+its own and 28% of a subject's URLs came back in several sections, while civil suits,
+regulator sanctions and administrative decisions fitted no section (the probity score counts
+every matter that reached a court, a prosecutor or a regulator).
+
+Budget per person: 20 + 6 + 5 + 6 = 37 searches at most (41 before, for one section less);
+`--max-searches` and `--max-fetches` stay per section and are multiplied by the number of
+members for a group (default 4 x 4 = 16 searches). Tokens: one notes call reads the group's
+corpus (about 2.5 times a section's) instead of three calls, and writes the four parts
+(`max_tokens` 16000 on the API). Editing one member's instructions makes the shared notes stale
+for all members. Corpora stored before the groups are not reused: the first run regathers, and
+`--frozen-corpus` fails for the group until then.
 
 So the notes step dominates: reusing the gathered sources saves the Brave queries, and reusing
 the notes is what saves real money.

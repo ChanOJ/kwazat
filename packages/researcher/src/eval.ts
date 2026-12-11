@@ -6,7 +6,7 @@ import { z } from "zod";
 import { openDb } from "@kwazat/db";
 import { addUsage, describeConfig, emptyUsage, formatCost, type RunConfig, type Usage } from "./claude.ts";
 import { loadPlaybook, type ResearchSection } from "./playbook.ts";
-import { loadSheet, resolve, runSection, upsertPerson } from "./pipeline.ts";
+import { loadSheet, newGroupWork, resolve, runSection, upsertPerson } from "./pipeline.ts";
 import { loadRegistry } from "./sources.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -84,9 +84,10 @@ export async function runEval(
 
       // 2. Research the expected item (even if resolution failed, to still evaluate the content).
       const entity = await upsertPerson(db, c.expected_wikidata_id);
+      const groupWork = newGroupWork();
       for (const section of sections) {
         process.stderr.write(`  ${section.id}... `);
-        const outcome = await runSection(db, entity, playbook, section, opts.config, registry, { force: true });
+        const outcome = await runSection(db, entity, playbook, section, opts.config, registry, { force: true, groupWork });
         if (outcome.status === "skipped") continue;
         usage = addUsage(usage, outcome.usage);
         if (outcome.status === "failed") failures.push(`${section.id}: ${outcome.error}`);

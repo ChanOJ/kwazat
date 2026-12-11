@@ -583,6 +583,30 @@ ${retrievedUrls.join("\n")}
 }
 
 /**
+ * The part of shared notes (a corpus group's, see playbook.ts groupInstructions) that belongs to
+ * one section: the text under its heading, up to the next member's heading. Heading level, case
+ * and a trailing colon do not matter. Notes without the heading are returned whole (the
+ * extraction then picks what fits the section, as it did before groups).
+ */
+export function notesPart(notes: string, title: string, titles: string[]): string {
+  const norm = (line: string) => line.replace(/^#+\s*/, "").replace(/[*_]/g, "").trim().replace(/:$/, "").trim().toLowerCase();
+  const wanted = norm(title);
+  const others = new Set(titles.map(norm));
+  const lines = notes.split("\n");
+  const isHeading = (line: string) => /^#{1,4}\s/.test(line) || /^\*\*[^*]+\*\*:?\s*$/.test(line);
+  const start = lines.findIndex((l) => isHeading(l) && norm(l) === wanted);
+  if (start < 0) return notes;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (isHeading(lines[i]!) && others.has(norm(lines[i]!))) {
+      end = i;
+      break;
+    }
+  }
+  return lines.slice(start + 1, end).join("\n").trim();
+}
+
+/**
  * High effort: on identical notes it kept 97-99% of the key details against 82-95% at low effort,
  * for about twice the output tokens (thinking) and time; see docs/research-cost.md.
  */
@@ -651,4 +675,5 @@ export const EXTRACTION_FINGERPRINT = fingerprint([
   EXTRACTION_EFFORT,
   extractionSchema.toString(),
   JSON.stringify(SOURCE_SCHEMA),
+  notesPart.toString(),
 ]);
