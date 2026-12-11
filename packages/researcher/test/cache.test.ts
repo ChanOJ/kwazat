@@ -152,7 +152,7 @@ function mockClaude() {
     content: [{ type: "text", text }],
     usage: { input_tokens: 1000, output_tokens: 100 },
   });
-  const m = mock.method(client.beta.messages, "create", async (params: { system: string; messages: { content: string }[] }) => {
+  const answer = async (params: { system: string; messages: { content: string }[] }) => {
     if (params.system.startsWith("You plan web searches")) {
       calls.plan++;
       return reply(JSON.stringify({ queries: [{ q: "jane doe conviction", lang: "en", country: null }, { q: "jane doe appeal", lang: "en", country: null }] }));
@@ -168,8 +168,17 @@ function mockClaude() {
     }
     calls.extract++;
     return reply(JSON.stringify({ facts: [], relations: [] }));
-  });
-  return { calls, restore: () => m.mock.restore() };
+  };
+  const m = mock.method(client.beta.messages, "create", answer);
+  // Streamed calls (the extraction) end with finalMessage().
+  const s = mock.method(client.beta.messages, "stream", (params: Parameters<typeof answer>[0]) => ({ finalMessage: () => answer(params) }));
+  return {
+    calls,
+    restore: () => {
+      m.mock.restore();
+      s.mock.restore();
+    },
+  };
 }
 
 async function newPerson(db: Db): Promise<Entity> {

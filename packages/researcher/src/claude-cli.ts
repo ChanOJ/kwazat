@@ -23,7 +23,8 @@ export type CliRequest = {
   /** JSON Schema of a structured answer, validated by the CLI (see `structured`). */
   schema?: Record<string, unknown>;
 };
-export type CliResult = { text: string; usage: Usage; model: string; structured?: unknown };
+/** `numTurns` above 1 means the CLI asked the model again (e.g. a `--json-schema` answer it rejected). */
+export type CliResult = { text: string; usage: Usage; model: string; structured?: unknown; numTurns?: number };
 
 /** Runs the CLI with arguments and stdin, returns its stdout. Replaced in tests. */
 export type CliRunner = (args: string[], stdin: string, options: { cwd: string; env: Record<string, string> }) => Promise<string>;
@@ -83,6 +84,7 @@ type CliJson = {
   usage?: { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number };
   modelUsage?: Record<string, unknown>;
   structured_output?: unknown;
+  num_turns?: number;
 };
 
 /** Parses the CLI's JSON result. Cost is 0: the subscription pays, not the API account. */
@@ -105,7 +107,7 @@ export function parseCliOutput(stdout: string, requestedModel: string): CliResul
     cacheReadTokens: u.cache_read_input_tokens ?? 0,
   };
   const model = Object.keys(data.modelUsage ?? {})[0] ?? requestedModel;
-  return { text: data.result.trim(), usage, model, structured: data.structured_output };
+  return { text: data.result.trim(), usage, model, structured: data.structured_output, numTurns: data.num_turns };
 }
 
 export async function callClaudeCli(req: CliRequest, run: CliRunner = spawnRunner): Promise<CliResult> {

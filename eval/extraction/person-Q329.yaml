@@ -1,0 +1,161 @@
+# Extraction checklist: key details present in the stored research notes of Nicolas Sarkozy (Q329),
+# run of 2026-12-11 (local database). Used by `pnpm extraction-bench` to score how much of the notes
+# each extraction keeps. It scores the extraction step alone: when the notes are researched again,
+# check every entry against the new notes before comparing runs.
+#
+# An entry is covered when one extracted item (its statement, date and structured data; source
+# quotes excluded) matches every regex of `all`. Matching is case-insensitive on text with accents
+# removed. Patterns test recall, not wording: keep them loose.
+#
+# `split` (optional, per section): a regex naming the section's main matter; the benchmark counts
+# the items that match it, to see whether one matter is split into several items.
+
+sections:
+  ongoing_cases:
+    split: "liby"
+    checks:
+      - id: libya-appeal-conviction
+        description: Libya case, Paris Court of Appeal upheld the criminal conspiracy conviction
+        all: ["liby", "appeal", "conspiracy|association de malfaiteurs|guilty|convict"]
+      - id: libya-five-years
+        description: Libya case, five-year prison sentence
+        all: ["(five|5)[- ]years?('s)? (in )?(prison|jail|imprisonment)|(prison|jail) (sentence|term) of (five|5) years|(five|5)[- ]year (prison|jail|sentence)|sentenced? (him )?to (five|5) years"]
+      - id: libya-fine
+        description: Libya case, EUR 100,000 fine
+        all: ["100[ ,.]?000|100k"]
+      - id: libya-voting-rights
+        description: Libya case, five-year loss of voting rights (or ban on public office)
+        all: ["voting|right to vote|civic rights|public office|ineligib"]
+      - id: libya-compensation
+        description: Libya case, about EUR 5 million to pay Libya
+        all: ["(5|five)[ -]?(million|m\\b)"]
+      - id: libya-acquittals
+        description: Libya case, acquitted of illegal campaign financing and embezzled funds
+        all: ["acquit|cleared", "financ|embezzl|public funds"]
+      - id: libya-immunity
+        description: Libya case, passive corruption covered by presidential immunity
+        all: ["immunity"]
+      - id: libya-cassation
+        description: Libya case, appeal to the Court of Cassation pending (not final)
+        all: ["liby|conspiracy|association de malfaiteurs", "cassation|top court|highest court|supreme court"]
+      - id: libya-first-instance
+        description: Libya case, first-instance conviction on 25 September 2025
+        all: ["2025-09|september 2025|25 september|first instance"]
+      - id: libya-jailed
+        description: Libya case, about 20 days in La Sante prison
+        all: ["la sante|20 days|21 days|three weeks|incarcerat"]
+      - id: libya-prosecution-request
+        description: Libya case, prosecution sought seven years and a EUR 300,000 fine
+        all: ["seven years|7 years|seven-year|7-year|300[ ,.]?000"]
+      - id: libya-response
+        description: Libya case, his response (denies guilt, lawyers' statement)
+        all: ["liby|conspiracy|association de malfaiteurs", "innocen|denie|deny|swept aside|evidence"]
+      - id: libya-codefendants
+        description: Libya case, co-defendants' sentences (Gueant, Hortefeux, Woerth)
+        all: ["gueant|hortefeux|woerth"]
+      - id: takieddine-charges
+        description: Takieddine retraction case, charged (mis en examen) in October 2023
+        all: ["takieddine|retraction|witness tampering|subornation", "2023|mis en examen|charged|indicted|mise en examen"]
+      - id: takieddine-trial-2027
+        description: Takieddine retraction case, sent to trial, expected end of 2027
+        all: ["takieddine|retraction|witness tampering|subornation", "2027"]
+      - id: takieddine-bruni
+        description: Takieddine retraction case, Carla Bruni-Sarkozy also charged
+        all: ["bruni"]
+      - id: takieddine-response
+        description: Takieddine retraction case, the couple blame Mimi Marchand and deny a role
+        all: ["marchand|manipulat|deny|denie"]
+      - id: qatar-investigation
+        description: Qatar 2022 World Cup award investigation
+        all: ["qatar"]
+      - id: qatar-search
+        description: Qatar case, search of his Paris offices
+        all: ["qatar", "search|raid|perquisi"]
+      - id: bismuth-echr
+        description: Bismuth case, application pending before the European Court of Human Rights
+        all: ["echr|ecthr|european court of human rights"]
+
+  controversies:
+    split: "liby"
+    checks:
+      - id: libya-appeal-conviction
+        description: Libya case, appeal conviction for criminal conspiracy on 30 November 2026
+        all: ["liby", "appeal", "conspiracy|association de malfaiteurs|guilty|convict"]
+      - id: libya-five-years
+        description: Libya case, five-year prison sentence
+        all: ["(five|5)[- ]years?('s)? (in )?(prison|jail|imprisonment)|(prison|jail) (sentence|term) of (five|5) years|(five|5)[- ]year (prison|jail|sentence)|sentenced? (him )?to (five|5) years"]
+      - id: libya-fine
+        description: Libya case, EUR 100,000 fine
+        all: ["100[ ,.]?000|100k"]
+      - id: libya-voting-rights
+        description: Libya case, five-year loss of voting rights
+        all: ["voting|right to vote|civic rights|ineligib"]
+      - id: libya-sole-beneficiary
+        description: Libya case, the court called him the "sole beneficiary"
+        all: ["sole beneficiary"]
+      - id: libya-immunity
+        description: Libya case, corruption pact covered by presidential immunity
+        all: ["immunity"]
+      - id: libya-acquittals
+        description: Libya case, acquitted of illegal financing and embezzled funds
+        all: ["acquit|cleared", "financ|embezzl"]
+      - id: libya-compensation
+        description: Libya case, nearly EUR 5 million to repay Libya
+        all: ["(5|five)[ -]?(million|m\\b)"]
+      - id: libya-prosecution-request
+        description: Libya case, prosecution sought seven years and EUR 300,000
+        all: ["seven years|7 years|seven-year|7-year|300[ ,.]?000"]
+      - id: libya-gravity
+        description: Libya case, the court president on the "extreme gravity" of the facts
+        all: ["gravity|unique in the history"]
+      - id: libya-statement-x
+        description: Libya case, his 4 December statement on X ("I am innocent")
+        all: ["last breath|i am innocent|trust of the french|judicial fight|betray"]
+      - id: libya-sherpa
+        description: Libya case, Sherpa welcomed the outcome
+        all: ["sherpa"]
+      - id: libya-woerth
+        description: Libya case, Woerth convicted on appeal, six months
+        all: ["woerth", "six months|6 months|six-month|6-month"]
+      - id: libya-uta
+        description: Libya case, UTA 772 victims' relatives and the Senoussi warrant
+        all: ["uta|senoussi|dc ?10"]
+      - id: gueant-rupture
+        description: Rupture with Claude Gueant during the appeal trial (written statements)
+        all: ["gueant", "statement|rupture|contradict|written|letter"]
+      - id: prison-2025
+        description: Jailed at La Sante in October 2025 (first former president since Petain)
+        all: ["la sante|20 days|21 days|three weeks|incarcerat|jailed|petain|first former"]
+      - id: judiciary-complaint
+        description: Lawyers' complaint for discrediting the judiciary (October 2025)
+        all: ["discredit"]
+      - id: judiciary-remarks
+        description: His remarks against the judiciary ("hatred", rule of law)
+        all: ["hatred|rule of law|head held high|injustice"]
+      - id: bismuth-final
+        description: Bismuth wiretap case, conviction final in December 2024
+        all: ["bismuth|wiretap|phone[- ]?tap|herzog|azibert", "final|cassation|2024"]
+      - id: bismuth-tag
+        description: Bismuth case, electronic tag worn in 2025
+        all: ["electronic|bracelet|\\btag"]
+      - id: echr
+        description: ECHR application announced (Bismuth or Bygmalion)
+        all: ["echr|ecthr|european court of human rights"]
+      - id: bygmalion-final
+        description: Bygmalion case, conviction final on 26 November 2025
+        all: ["bygmalion|2012 (presidential )?campaign", "final|cassation|2025"]
+      - id: bygmalion-overspend
+        description: Bygmalion case, about EUR 43 million spent against a EUR 22.5 million ceiling
+        all: ["43 ?(million|m\\b)|22[.,]5"]
+      - id: monkeys-remark
+        description: Remark using the word "monkeys" (September 2020)
+        all: ["monkey"]
+      - id: monkeys-reactions
+        description: Reactions to the "monkeys" remark, Pulvar criticised and Dati defended him
+        all: ["pulvar|dati"]
+      - id: taubira-remarks
+        description: Remarks on ministers Taubira and Vallaud-Belkacem (May 2015)
+        all: ["taubira|vallaud"]
+      - id: bettencourt-2010
+        description: Bettencourt/Woerth donations affair (2010)
+        all: ["bettencourt", "2010|donation|woerth"]

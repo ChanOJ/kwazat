@@ -57,7 +57,7 @@ every use of a cached page or a stored corpus, so a later opt-out takes effect a
 
 2. Edit the section's `instructions` (or the playbook `style`) and run again: the corpus is
    reused, only the notes and the extraction are paid. Editing `item_schema` only pays the
-   extraction (Haiku, under a cent).
+   extraction (Haiku at high effort, 1 to 2 cents).
 
 3. To be sure nothing is gathered again, even after editing `search_topic` or the sources,
    replay the stored corpus:
@@ -114,6 +114,51 @@ every use of a cached page or a stored corpus, so a later opt-out takes effect a
 
 `--force` re-runs the notes and the extraction of an up-to-date section, but still reuses the
 stored corpus.
+
+## Extraction: model, effort and item granularity
+
+The extraction turns the notes into items. It is cheap but was unstable: on identical notes,
+Haiku at low effort returned 6 to 11 items, because nothing defined what an item is (one per
+case, or one per decision, penalty or acquittal). `EXTRACTION_SYSTEM` now asks for one item per
+matter (as `docs/design/bands.md` and the probity score count matters), with every decision,
+penalty, appeal and response inside it.
+
+`pnpm extraction-bench` re-runs the extraction alone on notes stored in a copy of the local
+database and scores each result against a fixed checklist of the notes' key details
+(`eval/extraction/person-Q329.yaml`: 20 details for ongoing_cases, 27 for controversies; a detail
+counts when one item holds it). It calls `claude -p` (subscription quota), stores nothing, and
+`--score <dir>` re-scores saved runs for free. Use absolute paths (pnpm runs it in the package):
+
+```bash
+cp -R .data/pglite /tmp/kwazat-bench-db
+pnpm extraction-bench --db /tmp/kwazat-bench-db --subject Q329 --out /tmp/kwazat-bench --configs claude-haiku-5-5:low,claude-haiku-5-5:high
+```
+
+Results on 2026-12-11 (Q329 notes of the same day, 3 runs per config and section, through
+`claude -p`; tokens are means per call, cost is the API price for comparison):
+
+| Config | Items, ongoing / controversies | Coverage, ongoing / controversies | Tokens in / out | Calls with a retry | Time per call | API cost per section |
+|---|---|---|---|---|---|---|
+| Haiku low, old prompt | 5-7 / 10-11 | 73% / 80% | 17k / 8k | 2 of 6 | 17-39 s | ~$0.006 |
+| Haiku low, one item per matter | 4 / 8 | 82% / 95% | 23k / 12k | 3 of 6 | 17-75 s | ~$0.009 |
+| Haiku high, one item per matter | 5 / 8 | 97% / 99% | 21k / 22k | 2 of 6 | 57-112 s | ~$0.014 |
+| Sonnet low, one item per matter | 5 / 8 | 90% / 96% | 11k / 4k | 0 of 6 | 15-30 s | ~$0.07 |
+
+- The rule fixes the item count (no spread across runs for any model) and raises coverage by 9
+  to 15 points, for about the same tokens.
+- Haiku at high effort keeps nearly every detail (at most one missed per run);
+  its thinking doubles the output tokens and the time. Sonnet at low effort uses the fewest
+  tokens and never retried, but had one run that dropped 6 of 20 details, and costs about five
+  times more on the API (the notes call is ~$0.10 per section).
+- Every `claude -p --json-schema` call takes at least 2 turns (the answer is a tool call, then a
+  short final turn; inferred from the constant input of 2-turn calls). A third or fourth turn is the CLI re-asking after it rejected the JSON: input then
+  grows by 14-23k tokens per extra turn and output roughly doubles. That retry, not the model,
+  makes most of the token spread above.
+
+Decision (2026-12-11): the one-item-per-matter rule, and Haiku at high effort for the extraction
+(`EXTRACTION_EFFORT` in `claude.ts`; under 2 cents per section on the API, streamed with a 32k
+`max_tokens` for the thinking). Sonnet is not worth its price here. The API path at high effort
+was not measured: the benchmark ran through `claude -p` only.
 
 ## Not done yet
 

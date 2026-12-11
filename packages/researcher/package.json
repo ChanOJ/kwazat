@@ -20,6 +20,7 @@
     "trust": "tsx src/cli.ts trust",
     "reach": "tsx src/cli.ts reach",
     "eval": "tsx src/cli.ts eval",
+    "extraction-bench": "tsx src/extraction-bench.ts",
     "typecheck": "tsc -p .",
     "test": "tsx --test test/*.test.ts"
   },
