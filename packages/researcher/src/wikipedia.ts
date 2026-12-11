@@ -53,7 +53,8 @@ export function isMatterArticle(title: string, lang: WikiLang): boolean {
   return MATTER_ARTICLE[lang].test(title);
 }
 
-const stripTags = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").trim();
+/** Plain text of a section heading (headings may hold markup such as <i> or <span>). */
+const stripTags = (html: string) => (parseHTML(`<!doctype html><html><body>${html}</body></html>`).document.body.textContent ?? "").trim();
 
 /** Readable text of a parsed section: headings, paragraphs and list items, without references. */
 export function htmlToText(html: string): string {
