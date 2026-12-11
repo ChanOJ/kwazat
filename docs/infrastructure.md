@@ -193,6 +193,19 @@ Checks follow the repository rule on false alarms: the smoke job and DNS/HTTPS c
 with backoff to absorb propagation delays, and fail immediately on a real error (non-2xx
 after retries, wrong content, failed migration).
 
+Scaleway sometimes delays job runs for hours (incident "[SERVERLESS JOBS] fr-par - Delay in the
+execution of job runs", 2026-12-10 to 2026-12-11): runs stay `queued`, the start call itself can
+time out after creating a run, and some runs end in `internal_error` ("Container image validation
+internal error"). Every staging deploy from 2026-12-11 11:45 UTC (PR #55) to the fix failed this
+way; nothing in the repository had changed. `deploy-jobs.sh` therefore follows a run created by a
+timed-out start call instead of failing, warns about earlier runs of the job still pending, and
+when a run never leaves `queued` within 15 minutes it says that the platform did not schedule it
+(the image was not tested), stops the run so it cannot start hours later after newer deploys, and
+fails. Check https://status.scaleway.com, then re-run **Deploy staging** once jobs run again.
+Stopping a run can itself fail during such an incident; a stale `kwazat-migrate` run is harmless
+(migrations are forward-only and idempotent), a stale researcher run with overridden arguments
+may cost money: stop it in the console.
+
 ## Code changes needed
 
 1. `packages/db`: `openDb()` uses a regular Postgres driver when `DATABASE_URL` is set, and PGlite

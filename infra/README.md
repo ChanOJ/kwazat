@@ -97,7 +97,9 @@ ruleset**:
 Every merge to `main` (except documentation-only changes) runs **Deploy staging**: CI checks,
 image build, then `infra/scripts/deploy-jobs.sh`, which points both jobs at the new image by
 digest, runs `kwazat-migrate`, then a free identity-only `kwazat-researcher` run. A failed job
-fails the workflow at once; network hiccups and platform interruptions are retried.
+fails the workflow at once; network hiccups and platform interruptions are retried. A run that
+Scaleway leaves `queued` for 15 minutes is stopped and reported as a platform delay (check
+https://status.scaleway.com, then re-run the workflow): see `docs/infrastructure.md`.
 
 **Prod** is deployed by a version tag on a commit of `main` that staging already runs:
 
