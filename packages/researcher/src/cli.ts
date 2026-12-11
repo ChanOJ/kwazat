@@ -9,7 +9,8 @@ import { runEval } from "./eval.ts";
 import { updateIndices } from "./indices.ts";
 import { checkAccess } from "./access.ts";
 import { loadPlaybook, type ResearchSection } from "./playbook.ts";
-import { countryCodesOf, findEntityByWikidataId, loadSheet, resolve, runSection, upsertEntity } from "./pipeline.ts";
+import { countryCodesOf, findEntityByWikidataId, loadSheet, resolve, runSection, subjectOf, upsertEntity } from "./pipeline.ts";
+import { planSection } from "./research.ts";
 import { loadRegistry, selectSources } from "./sources.ts";
 import { renderSheet } from "./sheet.ts";
 import { summarizeTrust, updateTrust } from "./trusttxt.ts";
@@ -32,6 +33,9 @@ const USAGE = `Usage:
   lookup <name> [--type person|band]  (name search: known entities, then cached Wikidata candidates)
   migrate                      (applies pending database migrations; run once per deploy)
   sources <name|Q-id> [--type person|band] [--pick N] [--sections a,b]
+  plan <name|Q-id> | --names-file F [--type person|band] [--sections a,b] ${RUN_OPTIONS}
+                               (planner dry run: Wikipedia leads and queries per section, no search;
+                               free with --llm-backend claude-cli)
   indices                      (downloads country indices into sources/countries.json)
   reach                        (lists registry domains the web tools cannot reach)
   trust                        (reads the trust.txt of registry domains into sources/trust.json)
@@ -142,6 +146,47 @@ function describeOutcome(outcome: Outcome): string {
  * not). Each subject's sections run one after the other. Creating the stop file lets the subjects
  * in progress finish and starts no new one.
  */
+/**
+ * Planner dry run: for each subject and section, the Wikipedia leads and the queries the
+ * gathering would search, without searching (no search provider call, no corpus stored).
+ */
+async function planSubjects(db: Db, playbook: ReturnType<typeof loadPlaybook>, registry: ReturnType<typeof loadRegistry>, subjects: string[]) {
+  if (config.llmBackend !== "claude-cli" && !process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_AUTH_TOKEN) {
+    throw new Error("ANTHROPIC_API_KEY is not set: use --llm-backend claude-cli (subscription) or the root scripts.");
+  }
+  let total = emptyUsage();
+  for (const name of subjects) {
+    const resolved = await resolve(db, playbook, name, values.pick ? Number(values.pick) : undefined);
+    if (resolved.kind !== "resolved") {
+      console.log(`\n# ${name}: ${resolved.kind === "ambiguous" ? "ambiguous, use a Q-id" : "not found"}`);
+      continue;
+    }
+    const entity = await upsertEntity(db, resolved.wikidataId, playbook.entity_type as "person" | "band"); // checked by main()
+    const subject = subjectOf(entity);
+    console.log(`\n# ${entity.label} (${resolved.wikidataId})`);
+    let leadsShown = false;
+    for (const section of selectSections(playbook.sections)) {
+      const sources = selectSources(registry, {
+        countryCodes: countryCodesOf(entity),
+        types: section.source_types,
+        sensitive: section.sensitive,
+        mode: config.sourceMode,
+        skipUnreachable: false,
+      });
+      const out = await planSection(section, subject, config, sources, { log: (line) => console.error(`  ${line}`) });
+      total = Object.values(out.stages).reduce(addUsage, total);
+      if (out.allLeads && !leadsShown) {
+        leadsShown = true;
+        console.log(`\n## Leads (${out.allLeads.length})`);
+        for (const l of out.allLeads) console.log(`- ${l.name}${l.year ? ` (${l.year})` : ""}, ${l.kind}: ${l.note}`);
+      }
+      console.log(`\n## ${section.id}${out.leads ? ` (${out.leads.length} leads: ${section.matter_leads!.join(", ")})` : ""}`);
+      for (const q of out.queries) console.log(`- [${q.lang}${q.country ? `/${q.country}` : ""}] ${q.q}`);
+    }
+  }
+  console.error(`\nPlanner dry run: ${formatCost(total)} · ${formatTokens(total)}; no search made.`);
+}
+
 async function researchBatch(db: Db, playbook: ReturnType<typeof loadPlaybook>, registry: ReturnType<typeof loadRegistry>, file: string, concurrency: number) {
   if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error(`Invalid --concurrency "${values.concurrency}"`);
   const subjects = readFileSync(file, "utf8")
@@ -257,12 +302,23 @@ async function main() {
     }
     return;
   }
-  if (command !== "research" && command !== "sheet" && command !== "sources") throw new Error(USAGE);
+  if (command !== "research" && command !== "sheet" && command !== "sources" && command !== "plan") throw new Error(USAGE);
 
   const playbook = loadPlaybook(values.type);
   if (playbook.entity_type !== "person" && playbook.entity_type !== "band") throw new Error(`Playbook "${playbook.id}" is not supported yet`);
   const registry = loadRegistry();
   const db = await openDb();
+  if (command === "plan") {
+    try {
+      const subjects = values["names-file"]
+        ? readFileSync(values["names-file"], "utf8").split("\n").map((l) => l.replace(/#.*/, "").trim()).filter(Boolean)
+        : [query || (() => { throw new Error(USAGE); })()];
+      await planSubjects(db, playbook, registry, subjects);
+    } finally {
+      await db.close();
+    }
+    return;
+  }
   if (command === "research" && values["names-file"]) {
     try {
       await researchBatch(db, playbook, registry, values["names-file"], Number(values.concurrency ?? 1));

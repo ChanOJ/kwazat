@@ -39,6 +39,7 @@ import { LONG_PAGE_CHARS, SentenceDedup, relevantText, subjectNames, trimDocs } 
 import type { Playbook, ResearchSection } from "./playbook.ts";
 import { createSearchProvider, type SearchProvider, type SearchResult } from "./search/index.ts";
 import { hostOf, isExcluded, lookupSource, type Registry, type SourceSelection } from "./sources.ts";
+import { htmlToText, matterExcerpt, selectMatterSections, wikipediaExcerpts, type WikiExcerpt } from "./wikipedia.ts";
 
 const RESULTS_PER_QUERY = 10;
 /** Extra candidates to try when some pages turn out to be snippet-only. */
@@ -91,6 +92,105 @@ export function searchTopicOf(section: ResearchSection): string {
   return section.search_topic?.trim() || section.instructions;
 }
 
+// --- 0. Leads ------------------------------------------------------------------------------
+//
+// Sections with `matter_leads` give the planner the matters named in the subject's Wikipedia
+// articles (wikipedia.ts), so that it searches each of them by name instead of writing generic
+// "latest news" queries that all return the best-known affair. Leads are never sources.
+
+export type Lead = { name: string; year: string | null; kind: LeadKind; note: string };
+
+/** What a lead is about; each leads section of a playbook takes the kinds it covers. */
+export const LEAD_KINDS = ["conviction", "criminal_case", "complaint", "civil", "regulatory", "accusation", "controversy"] as const;
+export type LeadKind = (typeof LEAD_KINDS)[number];
+
+const LEADS_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["matters"],
+  properties: {
+    matters: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["name", "year", "kind", "note"],
+        properties: {
+          name: { type: "string", description: "Name the press uses, with its distinctive words (people, company, place)" },
+          year: { type: ["string", "null"], description: "Year of the facts or of the first report (YYYY), or null" },
+          kind: { type: "string", enum: [...LEAD_KINDS] },
+          note: { type: "string", description: "At most 20 words: latest stage and qualification as the excerpt gives them" },
+        },
+      },
+    },
+  },
+};
+
+const LEADS_SYSTEM = `You read excerpts of Wikipedia articles about a public figure, a group, a brand or a product,
+and list the named matters they mention, as leads for a web search. You do not judge them.
+- One entry per distinct matter concerning the subject or an organisation the subject leads:
+  criminal cases, investigations, complaints filed against the subject, civil suits (defamation
+  included), sanctions by regulators or administrative bodies, public accusations, controversies.
+- Complaints or accusations by different people are separate matters when the excerpt names or
+  dates them; a group described only as a whole (for example "13 other complaints") is one entry
+  with the count in the note.
+- kind: "conviction" for a criminal conviction (final, under appeal or overturned);
+  "criminal_case" for criminal proceedings without a conviction (investigation, charges, trial,
+  dismissal, acquittal); "complaint" for a criminal complaint whose follow-up is not known;
+  "civil" for civil suits; "regulatory" for regulator or administrative sanctions and findings;
+  "accusation" for accusations made in the press or in public without proceedings;
+  "controversy" for statements or behaviour that drew criticism.
+- Leave out suits the subject brought, unless the subject lost and was sanctioned for them.
+- Leave out matters of relatives or associates in which the subject is not involved.
+- Use only the excerpts. At most 40 entries, the most serious first.`;
+
+async function extractLeads(subject: SubjectContext, excerpts: WikiExcerpt[], config: RunConfig) {
+  const body = excerpts.map((e) => `<excerpt wikipedia="${e.lang}" article="${e.title}">\n${e.text}\n</excerpt>`).join("\n");
+  return jsonCall<{ matters: Lead[] }>(config, LEADS_SYSTEM, `Subject:\n${subjectBlock(subject)}\n\n${body}`, LEADS_SCHEMA);
+}
+
+/** Leads per subject, shared by the sections of one process (they run in parallel). */
+const leadsCache = new Map<string, Promise<{ leads: Lead[]; usage: Usage }>>();
+
+/** Forgets the leads read so far (tests). */
+export function clearLeadsCache() {
+  leadsCache.clear();
+}
+
+/**
+ * The subject's leads: read once per process and subject. `paid` is true for the one caller
+ * that made the calls, so that their usage is counted once.
+ */
+async function subjectLeads(
+  subject: SubjectContext,
+  config: RunConfig,
+  deps: Pick<ResearchDeps, "log" | "wikipediaExcerpts">,
+): Promise<{ leads: Lead[]; usage: Usage | null }> {
+  const id = subject.wikidataId;
+  if (!id) return { leads: [], usage: null };
+  const key = `${id}|${config.extractModel}|${config.llmBackend}`;
+  let pending = leadsCache.get(key);
+  const paid = !pending;
+  if (!pending) {
+    pending = (async () => {
+      const log = deps.log ?? stderrLog;
+      const excerpts = await (deps.wikipediaExcerpts ?? ((q: string) => wikipediaExcerpts(q, { log })))(id);
+      if (!excerpts.length) return { leads: [], usage: emptyUsage() };
+      try {
+        const out = await extractLeads(subject, excerpts, config);
+        log(`leads: ${out.data.matters.length} matters from Wikipedia (${excerpts.map((e) => e.lang).join(", ")})`);
+        return { leads: out.data.matters, usage: out.usage };
+      } catch (e) {
+        log(`leads skipped: ${(e as Error).message}`);
+        return { leads: [], usage: emptyUsage() };
+      }
+    })();
+    leadsCache.set(key, pending);
+  }
+  const got = await pending;
+  return { leads: got.leads, usage: paid ? got.usage : null };
+}
+
 // --- 1. Plan ---------------------------------------------------------------------------------
 
 type PlannedQuery = { q: string; lang: string; country: string | null };
@@ -118,18 +218,110 @@ const PLAN_SCHEMA = {
 
 const PLAN_SYSTEM = `You plan web searches for a researcher building factual profile sheets of public figures,
 brands and products. Write search-engine queries (no site: operators, no quotes unless needed
-for a full name). Cover the subject's country language and English. Look for the most recent
-developments first (final decisions, appeals, latest status), then the history.`;
+for a full name). Cover the subject's country language and English.
+- Spread the queries over distinct matters: one query per matter, at most 2 on the same matter
+  (for example its latest stage and its history). Do not spend the budget on the best-known one.
+- Name the matter in each query: its usual name and distinctive words (people, organisations,
+  places), not generic words such as "latest news", "controversy" or "scandal" alone.
+- Put a year in at most one query (years that are part of a matter's name excepted): older
+  matters are found by their names, and a year favours recent coverage.
+- Keep queries short: 3 to 10 words.`;
 
-async function planQueries(section: ResearchSection, subject: SubjectContext, sources: SourceSelection, n: number, config: RunConfig) {
+/**
+ * Fixed queries for matters Wikipedia may not name, one per kind a section takes (in the
+ * section's order, at most 2), so that each is searched once per subject, not in every section.
+ * Older convictions only where convictions come first (the convictions section).
+ */
+const OLDER_MATTERS: Partial<Record<LeadKind, string>> = {
+  conviction: "older or minor convictions (defamation and other offences)",
+  complaint: "complaints filed against the subject",
+  civil: "civil suits against the subject (defamation, copyright, contracts)",
+  regulatory: "sanctions or findings of regulators and administrative bodies",
+};
+
+/** The older-matters queries of a section: up to 2 with a budget of 6 or more, 1 from 3, none below. */
+function olderMatters(kinds: readonly LeadKind[], n: number): string[] {
+  const max = n >= 6 ? 2 : n >= 3 ? 1 : 0;
+  return kinds
+    .filter((k, i) => k !== "conviction" || i === 0)
+    .flatMap((k) => OLDER_MATTERS[k] ?? [])
+    .slice(0, max);
+}
+
+/** Leads shown beyond the queries left for them: room for those the planner skips as off-topic. */
+const SPARE_LEADS = 3;
+
+function leadsBlock(leads: Lead[], kinds: readonly LeadKind[], n: number): string {
+  const older = olderMatters(kinds, n);
+  const slots = n - older.length;
+  const parts: string[] = [];
+  if (leads.length) {
+    parts.push(
+      "Leads: matters named in Wikipedia articles about the subject. They are unverified and never " +
+        "sources: use them only to choose what to search. Take them in the order given (the most relevant " +
+        `to this section first), one query each, until ${slots} ${slots === 1 ? "query is" : "queries are"} written; ` +
+        "skip a lead whose note shows it does not fit this section." +
+        (leads.length < slots ? " Use the queries left for other matters that fit this section." : "") +
+        "\n" +
+        leads
+          .slice(0, slots + SPARE_LEADS)
+          .map((l) => `- ${l.name}${l.year ? ` (${l.year})` : ""}, ${l.kind}: ${l.note}`)
+          .join("\n"),
+    );
+  }
+  if (older.length) {
+    parts.push(
+      `Keep the last ${older.length === 1 ? "query" : `${older.length} queries`} for older or less-known matters, ` +
+        `without a year: ${older.map((o, i) => (older.length > 1 ? `(${i + 1}) ${o}` : o)).join("; ")}.`,
+    );
+  }
+  return parts.length ? `\n\n${parts.join("\n\n")}` : "";
+}
+
+async function planQueries(
+  section: ResearchSection,
+  subject: SubjectContext,
+  sources: SourceSelection,
+  n: number,
+  config: RunConfig,
+  leads: Lead[] | null,
+) {
   const today = new Date().toISOString().slice(0, 10);
   return jsonCall<{ queries: PlannedQuery[] }>(
     config,
     PLAN_SYSTEM,
-    `Subject:\n${subjectBlock(subject)}\n\nSection: ${section.title}\n${searchTopicOf(section)}${countryContext(sources)}\n\n` +
-      `Write exactly ${n} distinct queries. Today's date: ${today}`,
+    `Subject:\n${subjectBlock(subject)}\n\nSection: ${section.title}\n${searchTopicOf(section)}${countryContext(sources)}` +
+      `${leads ? leadsBlock(leads, section.matter_leads ?? [], n) : ""}\n\nWrite exactly ${n} distinct queries. Today's date: ${today}`,
     PLAN_SCHEMA,
   );
+}
+
+/**
+ * The planner's queries for a section, with the leads it was given: what the gathering would
+ * search, without searching (free with the claude-cli backend). Used by the `plan` command.
+ */
+export async function planSection(
+  section: ResearchSection,
+  subject: SubjectContext,
+  config: RunConfig,
+  sources: SourceSelection,
+  deps: Pick<ResearchDeps, "log" | "wikipediaExcerpts"> = {},
+): Promise<{ leads: Lead[] | null; allLeads: Lead[] | null; queries: PlannedQuery[]; stages: StageUsage }> {
+  const stages: StageUsage = {};
+  const budget = toolBudget(section, config);
+  let leads: Lead[] | null = null;
+  let allLeads: Lead[] | null = null;
+  if (section.matter_leads?.length) {
+    const got = await subjectLeads(subject, config, deps);
+    allLeads = got.leads;
+    // In the order of the section's kinds (most relevant first), then as extracted (most serious first).
+    const rank = (l: Lead) => section.matter_leads!.indexOf(l.kind);
+    leads = got.leads.filter((l) => rank(l) >= 0).sort((a, b) => rank(a) - rank(b));
+    if (got.usage) stages.leads = got.usage;
+  }
+  const plan = await planQueries(section, subject, sources, Math.max(1, budget.searches), config, leads);
+  stages.plan = plan.usage;
+  return { leads, allLeads, queries: plan.data.queries.slice(0, Math.max(1, budget.searches)), stages };
 }
 
 // --- 3. Filter -------------------------------------------------------------------------------
@@ -267,7 +459,7 @@ export type CorpusDoc = SearchResult & {
 };
 
 /** Usage per pipeline stage, stored in section_runs.usage.stages to see where the money goes. */
-export type Stage = "plan" | "search" | "triage" | "notes" | "extraction" | "research";
+export type Stage = "leads" | "plan" | "search" | "triage" | "notes" | "extraction" | "research";
 export type StageUsage = Partial<Record<Stage, Usage>>;
 
 export type ResearchDeps = {
@@ -278,6 +470,8 @@ export type ResearchDeps = {
   /** Bypass the search and page caches (rebuild the corpus from fresh results). */
   refresh?: boolean;
   log?: (line: string) => void;
+  /** Matter sections of the subject's Wikipedia articles (default: the MediaWiki API). */
+  wikipediaExcerpts?: (wikidataId: string) => Promise<WikiExcerpt[]>;
 };
 
 const stderrLog = (line: string) => process.stderr.write(`\n    ${line}`);
@@ -308,10 +502,10 @@ export async function gatherCorpus(
   const budget = toolBudget(section, config);
   const stages: StageUsage = {};
 
-  // 1-2. Plan and search (cached per normalized query).
-  const plan = await planQueries(section, subject, sources, Math.max(1, budget.searches), config);
-  stages.plan = plan.usage;
-  const queries = plan.data.queries.slice(0, Math.max(1, budget.searches));
+  // 0-2. Leads, plan and search (cached per normalized query).
+  const plan = await planSection(section, subject, config, sources, deps);
+  Object.assign(stages, plan.stages);
+  const queries = plan.queries;
   const seen = new Set<string>();
   const found: (SearchResult & { index: number; tierLabel: string; refusal: string | null })[] = [];
   let paid = 0;
@@ -408,6 +602,18 @@ const fingerprint = (parts: unknown[]) =>
 export const GATHER_FINGERPRINT = fingerprint([
   PLAN_SYSTEM,
   JSON.stringify(PLAN_SCHEMA),
+  LEADS_SYSTEM,
+  JSON.stringify(LEADS_SCHEMA),
+  extractLeads,
+  leadsBlock,
+  JSON.stringify(OLDER_MATTERS),
+  olderMatters,
+  SPARE_LEADS,
+  JSON.stringify(LEAD_KINDS),
+  planSection,
+  selectMatterSections,
+  htmlToText,
+  matterExcerpt,
   planQueries,
   keep,
   triage,

@@ -71,6 +71,7 @@ sections:
     source_types: [court, government, international_org, wire, newspaper, broadcaster, investigative]
     max_searches: 6
     max_fetches: 5
+    matter_leads: [conviction, criminal_case, complaint, civil, regulatory]
     search_topic: >
       Legal proceedings involving the group itself: lawsuits about its work (copyright,
       plagiarism, contracts), bans or restrictions of songs, albums, videos or concerts, tax or
@@ -118,6 +119,7 @@ sections:
     source_types: [investigative, wire, newspaper, broadcaster]
     max_searches: 6
     max_fetches: 5
+    matter_leads: [accusation, criminal_case, controversy]
     search_topic: >
       Investigative reporting about the group as an organisation: business practices, finances,
       management, ticketing, labels, crew working conditions, links with companies or political
@@ -158,6 +160,7 @@ sections:
     source_types: [wire, newspaper, broadcaster, magazine, fact_check]
     max_searches: 5
     max_fetches: 4
+    matter_leads: [civil, regulatory, accusation, controversy]
     search_topic: >
       Major public controversies about the group as such: lyrics, imagery, videos, statements,
       performances, political or symbolic use of its work, sponsorship, ticketing.
