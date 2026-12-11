@@ -589,7 +589,7 @@ ${retrievedUrls.join("\n")}
  * extraction then picks what fits the section, as it did before groups).
  */
 export function notesPart(notes: string, title: string, titles: string[]): string {
-  const norm = (line: string) => line.replace(/^#+\s*/, "").replace(/[*_]/g, "").replace(/\s*:?\s*$/, "").trim().toLowerCase();
+  const norm = (line: string) => line.replace(/^#+\s*/, "").replace(/[*_]/g, "").trim().replace(/:$/, "").trim().toLowerCase();
   const wanted = norm(title);
   const others = new Set(titles.map(norm));
   const lines = notes.split("\n");
