@@ -8,6 +8,7 @@
     "migrate": "pnpm --filter @kwazat/researcher migrate",
     "lookup": "pnpm --filter @kwazat/researcher lookup",
     "sources": "pnpm --filter @kwazat/researcher sources",
+    "plan": "pnpm --filter @kwazat/researcher plan",
     "indices": "pnpm --filter @kwazat/researcher indices",
     "trust": "pnpm --filter @kwazat/researcher trust",
     "reach": "pass-cli run --env-file secrets.env -- pnpm --filter @kwazat/researcher reach",

@@ -132,6 +132,10 @@ pnpm lookup "Jerome Cahusac"
 # Show which sources each section would use for a subject (free)
 pnpm sources Q57751
 
+# Planner dry run: Wikipedia leads and the queries each section would search, no search made
+# (free with the Claude Code subscription backend)
+pnpm plan Q329 --llm-backend claude-cli
+
 # Refresh the country indices (V-Dem, RSF, World Bank) in sources/countries.json (free)
 pnpm indices
 

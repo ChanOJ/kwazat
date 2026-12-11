@@ -12,12 +12,43 @@ local runs from 2026-11-11 to 2026-11-20 (about $0.12 to $0.15 per section):
 |---|---|---|
 | notes | Sonnet, ~40-50k input tokens (search results + fetched pages) | ~80-85% |
 | search | Brave, $0.005 per query, 4 queries | ~14% |
-| plan, triage, extraction | Haiku | under 5% together |
-| fetch | KwazatBot | free |
+| leads, plan, triage, extraction | Haiku | under 5% together |
+| fetch, Wikipedia leads | KwazatBot, MediaWiki API | free |
 
 Those runs only recorded the total; the split above is derived from their token counts and the
-prices in `claude.ts`. Runs now store the exact split in `section_runs.usage.stages` (`plan`,
-`search`, `triage`, `notes`, `extraction`, or `research` with `--search-provider anthropic`).
+prices in `claude.ts`. Runs now store the exact split in `section_runs.usage.stages` (`leads`,
+`plan`, `search`, `triage`, `notes`, `extraction`, or `research` with `--search-provider anthropic`).
+
+## Wikipedia leads and the planner
+
+Sections with `matter_leads` (the legal and controversy sections) give the planner the matters
+named in the subject's French and English Wikipedia articles: the sections on legal matters and
+controversies, plus the introductions of the "Affaire X" articles they link to, read through
+the MediaWiki API (free, KwazatBot user agent, shared Wikimedia throttle). One Haiku call per
+subject and process turns them into a list (name, year, kind, short note), shared by the
+sections. `matter_leads` lists the kinds a section takes, most relevant first (`conviction`,
+`criminal_case`, `complaint`, `civil`, `regulatory`, `accusation`, `controversy`), so that the
+sections do not all spend their budget on the same best-known affair. The planner takes its
+leads in that order, one query each, until the budget is used (the list stops 3 leads past it,
+for those it skips as off-topic), and keeps the last queries (up to 2, 1 with a budget under 6)
+for older or less-known matters Wikipedia may not name, one per kind of the section: older
+convictions (convictions section only), complaints against the subject, civil suits, regulator
+sanctions. Leads are never sources: Wikipedia stays excluded from the search results.
+Limit: a matter Wikipedia mentions only in the prose of other sections (Giscard's accusation by
+Helle Thorning-Schmidt) gives no lead.
+
+Why: on 2026-12-11 the planner, left to its own knowledge, spent most queries on each subject's
+best-known affair, with "2026"/"latest" in a third of them; 19 of the 24 matters French
+Wikipedia had were never searched (`eval/reports/probity-missed-matters-2026-12-11.md`, local).
+Cost: no extra Brave query (same budgets); one extra Haiku call per subject (about 10-20k input
+tokens). Leads are not stored: a later run reads Wikipedia again, and a Wikipedia edit does not
+change the corpus key.
+
+Check what the planner would search, without searching (free with `--llm-backend claude-cli`):
+
+```bash
+pnpm plan Q329 --sections convictions,ongoing_cases --llm-backend claude-cli
+```
 
 So the notes step dominates: reusing the gathered sources saves the Brave queries, and reusing
 the notes is what saves real money.

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { z } from "zod";
 import { EXTRACTION_FINGERPRINT, RESEARCH_FINGERPRINT, toolBudget, type RunConfig } from "./claude.ts";
-import { GATHER_FINGERPRINT, NOTES_FINGERPRINT, searchTopicOf } from "./research.ts";
+import { GATHER_FINGERPRINT, LEAD_KINDS, NOTES_FINGERPRINT, searchTopicOf } from "./research.ts";
 import { SourceTypeSchema, type SourceSelection } from "./sources.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -34,6 +34,12 @@ const ResearchSection = z.object({
    * the instructions, so that rewording the instructions reuses the gathered corpus.
    */
   search_topic: z.string().optional(),
+  /**
+   * Give the planner the matters of these kinds named in the subject's Wikipedia articles
+   * (research.ts, LEAD_KINDS) as leads, and keep part of the budget for older or less-known
+   * matters. Wikipedia stays a lead, never a source.
+   */
+  matter_leads: z.array(z.enum(LEAD_KINDS)).optional(),
   instructions: z.string(),
   item_schema: JsonSchema.optional(),
   emits_relations: z.boolean().default(false),
@@ -120,6 +126,7 @@ export function gatherHash(
     section: section.id,
     title: section.title,
     topic: searchTopicOf(section),
+    matterLeads: section.matter_leads ?? null,
     sources,
     budget: toolBudget(section, config),
     searchProvider: config.searchProvider,

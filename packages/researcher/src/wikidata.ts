@@ -46,16 +46,24 @@ function release() {
 }
 
 async function call(params: Record<string, string>): Promise<any> {
+  return wikimediaCall(API, params);
+}
+
+/**
+ * GET on a Wikimedia API (Wikidata or a Wikipedia), JSON, behind the shared polite throttle,
+ * with the KwazatBot user agent, maxlag and rate-limit retries.
+ */
+export async function wikimediaCall(api: string, params: Record<string, string>): Promise<any> {
   await acquire();
   try {
-    return await callUnthrottled(params);
+    return await callUnthrottled(api, params);
   } finally {
     release();
   }
 }
 
-async function callUnthrottled(params: Record<string, string>): Promise<any> {
-  const url = new URL(API);
+async function callUnthrottled(api: string, params: Record<string, string>): Promise<any> {
+  const url = new URL(api);
   // maxlag: Wikidata answers "busy" instead of serving us when its replicas lag (bot etiquette).
   for (const [k, v] of Object.entries({ ...params, format: "json", maxlag: "5" })) url.searchParams.set(k, v);
   for (let attempt = 0; ; attempt++) {
@@ -63,21 +71,21 @@ async function callUnthrottled(params: Record<string, string>): Promise<any> {
     // Rate limited: wait as asked (Retry-After, in seconds) and retry a few times.
     if (res.status === 429 && attempt < 3) {
       const wait = Math.min(Number(res.headers.get("retry-after")) || 2 ** attempt, 5);
-      process.stderr.write(`(Wikidata rate limit: retry in ${wait} s) `);
+      process.stderr.write(`(Wikimedia rate limit: retry in ${wait} s) `);
       await new Promise((r) => setTimeout(r, wait * 1000));
       continue;
     }
-    if (!res.ok) throw new Error(`Wikidata ${res.status} for ${url}`);
+    if (!res.ok) throw new Error(`Wikimedia ${res.status} for ${url}`);
     const json = await res.json();
     // maxlag: the API answers with an error and Retry-After while its replicas catch up.
     if (json?.error?.code === "maxlag" && attempt < 3) {
       // Searches are interactive: wait briefly, never the full Retry-After.
       const wait = Number(res.headers.get("retry-after")) || 2;
-      process.stderr.write(`(Wikidata busy: maxlag, retry in ${Math.min(wait, 5)} s) `);
+      process.stderr.write(`(Wikimedia busy: maxlag, retry in ${Math.min(wait, 5)} s) `);
       await new Promise((r) => setTimeout(r, Math.min(wait, 5) * 1000));
       continue;
     }
-    if (json?.error) throw new Error(`Wikidata error ${json.error.code}: ${json.error.info}`);
+    if (json?.error) throw new Error(`Wikimedia error ${json.error.code}: ${json.error.info}`);
     return json;
   }
 }
@@ -109,6 +117,12 @@ async function getEntities(ids: string[], props: string): Promise<Record<string,
     Object.assign(out, data.entities);
   }
   return out;
+}
+
+/** Titles of the subject's French and English Wikipedia articles (null when there is none). */
+export async function getWikipediaTitles(wikidataId: string): Promise<{ fr: string | null; en: string | null }> {
+  const e = (await getEntities([wikidataId], "sitelinks"))[wikidataId];
+  return { fr: e?.sitelinks?.frwiki?.title ?? null, en: e?.sitelinks?.enwiki?.title ?? null };
 }
 
 const itemId = (s: Snak): string | null => {
