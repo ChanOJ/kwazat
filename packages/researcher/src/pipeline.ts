@@ -1,4 +1,4 @@
-import { and, desc, eq, uuidv7 } from "@kwazat/db";
+import { and, desc, eq, inArray, uuidv7 } from "@kwazat/db";
 import { entities, entityIdentifiers, facts, relations, researchCorpora, sectionRuns, type Db, type Source } from "@kwazat/db";
 import { cacheTtls, purgeExpired, type PageFetcher } from "./cache.ts";
 import { findEntityByIdentifier, setEntityNames, wikidataCandidates } from "./names.ts";
@@ -7,6 +7,7 @@ import {
   emptyUsage,
   extract,
   normalizeUrl,
+  notesPart,
   research,
   subjectBlock,
   type ExtractedFact,
@@ -24,7 +25,7 @@ import {
   type ResearchDeps,
   type StageUsage,
 } from "./research.ts";
-import { corpusKey, gatherHash, notesHash, notesKey, researchHash, sectionHash, type Playbook, type ResearchSection } from "./playbook.ts";
+import { corpusKey, gatherHash, gatherUnit, notesHash, notesKey, researchHash, sectionHash, type Playbook, type ResearchSection } from "./playbook.ts";
 import type { SearchProvider } from "./search/index.ts";
 import { confidenceCap, lookupSource, minConfidence, selectSources, type Registry } from "./sources.ts";
 import { getBandIdentity, getPersonIdentity, type Candidate, type EntityKind } from "./wikidata.ts";
@@ -146,7 +147,8 @@ export function subjectOf(entity: Entity): SubjectContext {
  * Research notes of an earlier run of this section that are still valid: same research hash
  * (nothing that shapes the research changed) and younger than the section's validity period.
  * Lets a change to the extraction alone (schema, severity ladder, extraction prompt) be applied
- * without searching the web again.
+ * without searching the web again. Notes shared by a corpus group are looked for in the runs of
+ * every member (`sectionIds`).
  */
 export async function findReusableNotes(
   db: Db,
@@ -154,11 +156,12 @@ export async function findReusableNotes(
   section: ResearchSection,
   hash: string,
   now = new Date(),
+  sectionIds: string[] = [section.id],
 ): Promise<{ notes: string; retrievedUrls: string[] } | null> {
   const rows = await db
     .select()
     .from(sectionRuns)
-    .where(and(eq(sectionRuns.entityId, entityId), eq(sectionRuns.sectionId, section.id), eq(sectionRuns.status, "succeeded")))
+    .where(and(eq(sectionRuns.entityId, entityId), inArray(sectionRuns.sectionId, sectionIds), eq(sectionRuns.status, "succeeded")))
     .orderBy(desc(sectionRuns.startedAt));
   const reusable = rows.find(
     (r) => r.researchHash === hash && r.researchNotes && r.finishedAt && (now.getTime() - r.finishedAt.getTime()) / 86_400_000 < section.ttl_days,
@@ -200,6 +203,14 @@ export async function memberLines(db: Db, entityId: string): Promise<string[]> {
   return rows.map((r) => (r.description ? `${r.label} (${r.description})` : r.label));
 }
 
+/**
+ * Corpora and notes a corpus group made during one research of a subject, so that the group's
+ * other sections reuse them even when `--force` or `--refresh-corpus` skips the stored ones.
+ * The caller makes one per subject (`newGroupWork()`) and passes it to each section's run.
+ */
+export type GroupWork = Map<string, unknown>;
+export const newGroupWork = (): GroupWork => new Map();
+
 export type SectionOutcome =
   | { status: "skipped"; reason: string }
   | {
@@ -223,6 +234,8 @@ export type RunSectionOptions = {
   frozenCorpus?: boolean;
   /** Gather the corpus again, bypassing the search and page caches (implies force). */
   refreshCorpus?: boolean;
+  /** Shared by the sections of one subject's research (see GroupWork). */
+  groupWork?: GroupWork;
   /** Test seams (offline provider and fetcher). */
   provider?: SearchProvider;
   fetcher?: PageFetcher;
@@ -244,10 +257,14 @@ export async function runSection(
   opts: RunSectionOptions = {},
 ): Promise<SectionOutcome> {
   if (opts.frozenCorpus && opts.refreshCorpus) throw new Error("--frozen-corpus and --refresh-corpus are exclusive");
+  // The section, or its corpus group: what is gathered and how the notes are asked for.
+  const unit = gatherUnit(playbook, section, config);
+  const grouped = unit.section !== section;
+  const gather = unit.section;
   const sources = selectSources(registry, {
     countryCodes: countryCodesOf(entity),
-    types: section.source_types,
-    sensitive: section.sensitive,
+    types: gather.source_types,
+    sensitive: gather.sensitive,
     mode: config.sourceMode,
     skipUnreachable: config.searchProvider === "anthropic",
   });
@@ -308,40 +325,55 @@ export async function runSection(
         log: opts.log,
       };
       // 1. Corpus: reused unless what shapes the queries changed (or a rebuild is asked).
-      const key = corpusKey(gatherHash(playbook, section, config, sources), subjectBlock(subject));
-      let corpus = opts.refreshCorpus ? null : await findCorpus(db, entity.id, section, opts.frozenCorpus ? null : key);
+      const key = corpusKey(gatherHash(playbook, gather, unit.config, sources), subjectBlock(subject));
+      const madeCorpusKey = `corpus|${entity.id}|${opts.frozenCorpus ? "frozen" : key}`;
+      const work = grouped ? opts.groupWork : undefined;
+      let corpus = (work?.get(madeCorpusKey) as StoredCorpus | undefined) ?? null;
+      if (!corpus && !opts.refreshCorpus) corpus = await findCorpus(db, entity.id, gather, opts.frozenCorpus ? null : key);
       corpusReused = !!corpus;
       if (!corpus) {
         if (opts.frozenCorpus) {
-          throw new Error("no stored corpus for this section: run once without --frozen-corpus (or with --refresh-corpus)");
+          throw new Error(
+            `no stored corpus for ${grouped ? `corpus group ${gather.id}` : "this section"}: run once without --frozen-corpus (or with --refresh-corpus)`,
+          );
         }
-        const gathered = await gatherCorpus(section, subject, config, sources, registry, deps);
+        const gathered = await gatherCorpus(gather, subject, unit.config, sources, registry, deps);
         stages = { ...stages, ...gathered.stages };
         const gatherUsage = Object.values(gathered.stages).reduce(addUsage, emptyUsage());
         usage = addUsage(usage, gatherUsage);
         const [row] = await db
           .insert(researchCorpora)
-          .values({ entityId: entity.id, sectionId: section.id, corpusHash: key, docs: gathered.docs, usage: { ...gatherUsage, stages: gathered.stages } })
+          .values({ entityId: entity.id, sectionId: gather.id, corpusHash: key, docs: gathered.docs, usage: { ...gatherUsage, stages: gathered.stages } })
           .returning();
         if (!row) throw new Error("Could not store the corpus");
         corpus = { id: row.id, docs: gathered.docs, createdAt: row.createdAt };
       }
-      // 2. Notes: reused unless the instructions, style or corpus changed.
-      notesReuseKey = notesKey(notesHash(playbook, section, config), corpus.id);
-      const reused = opts.force || opts.refreshCorpus ? null : await findReusableNotes(db, entity.id, section, notesReuseKey);
+      work?.set(madeCorpusKey, corpus);
+      // 2. Notes: reused unless the instructions, style or corpus changed (a group's: any member's).
+      notesReuseKey = notesKey(notesHash(playbook, gather, unit.config), corpus.id);
+      const madeNotesKey = `notes|${entity.id}|${notesReuseKey}`;
+      const madeNotes = work?.get(madeNotesKey) as { notes: string; retrievedUrls: string[] } | undefined;
+      const reused =
+        madeNotes ??
+        (opts.force || opts.refreshCorpus
+          ? null
+          : await findReusableNotes(db, entity.id, gather, notesReuseKey, new Date(), unit.members.map((m) => m.id)));
       if (reused) {
         found = { ...reused, usage: emptyUsage() };
         notesReused = true;
       } else {
         const docs = await hydrateCorpus(corpus.docs, registry, deps);
-        const notes = await notesFromDocs(playbook, section, subject, sources, docs, config);
+        const notes = await notesFromDocs(playbook, gather, subject, sources, docs, config);
         stages = { ...stages, ...notes.stages };
         found = notes;
+        work?.set(madeNotesKey, { notes: notes.notes, retrievedUrls: notes.retrievedUrls });
       }
       if (!opts.log) process.stderr.write("\n  ");
     }
     usage = addUsage(usage, found.usage);
-    const extracted = await extract(section, subject, found.notes, found.retrievedUrls, config);
+    // Shared notes: the section extracts from its own part only.
+    const notesForSection = grouped ? notesPart(found.notes, section.title, unit.members.map((m) => m.title)) : found.notes;
+    const extracted = await extract(section, subject, notesForSection, found.retrievedUrls, config);
     usage = addUsage(usage, extracted.usage);
     stages.extraction = extracted.usage;
 

@@ -239,9 +239,12 @@ const OLDER_MATTERS: Partial<Record<LeadKind, string>> = {
   regulatory: "sanctions or findings of regulators and administrative bodies",
 };
 
-/** The older-matters queries of a section: up to 2 with a budget of 6 or more, 1 from 3, none below. */
+/**
+ * The older-matters queries of a section: up to 4 with a budget of 12 or more (a corpus group),
+ * 2 from 6, 1 from 3, none below.
+ */
 function olderMatters(kinds: readonly LeadKind[], n: number): string[] {
-  const max = n >= 6 ? 2 : n >= 3 ? 1 : 0;
+  const max = n >= 12 ? 4 : n >= 6 ? 2 : n >= 3 ? 1 : 0;
   return kinds
     .filter((k, i) => k !== "conviction" || i === 0)
     .flatMap((k) => OLDER_MATTERS[k] ?? [])
@@ -429,7 +432,8 @@ async function writeNotes(playbook: Playbook, section: ResearchSection, subject:
   }
   const message = await client.beta.messages.create({
     model,
-    max_tokens: 8000,
+    // A corpus group's notes cover several sections (see playbook.ts gatherUnit).
+    max_tokens: 16000,
     ...fallbackFor(model),
     system,
     output_config: { effort: config.researchEffort },

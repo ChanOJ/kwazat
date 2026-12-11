@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { entities, eq, openDb, pageCache, researchCorpora, searchCache, sectionRuns, uuidv7, type Db } from "@kwazat/db";
 import { cachedFetch, cachedSearch, cacheTtls, normalizeQuery, purgeExpired, type PageFetcher } from "../src/cache.ts";
-import { client, resolveConfig } from "../src/claude.ts";
+import { client, notesPart, resolveConfig } from "../src/claude.ts";
 import type { FetchOutcome } from "../src/fetcher.ts";
-import { runSection, type Entity, type RunSectionOptions } from "../src/pipeline.ts";
+import { newGroupWork, runSection, type Entity, type RunSectionOptions } from "../src/pipeline.ts";
 import { gatherHash, loadPlaybook, notesHash, type Playbook, type ResearchSection } from "../src/playbook.ts";
 import type { SearchProvider, SearchQuery, SearchResult } from "../src/search/index.ts";
 import { loadRegistry } from "../src/sources.ts";
@@ -116,7 +116,9 @@ test("expired cache rows are purged; retention is short with a remote database",
 // --- Corpus split ----------------------------------------------------------------------------
 
 const playbook = loadPlaybook("person");
-const section = playbook.sections.find((s): s is ResearchSection => s.id === "convictions" && s.method === "research")!;
+// A section researched on its own (not in a corpus group: see the group test below).
+const section = playbook.sections.find((s): s is ResearchSection => s.id === "controversies" && s.method === "research")!;
+const sectionOf = (id: string) => playbook.sections.find((s): s is ResearchSection => s.id === id && s.method === "research")!;
 const withSection = (patch: Partial<ResearchSection>): [Playbook, ResearchSection] => {
   const s = { ...section, ...patch };
   return [{ ...playbook, sections: playbook.sections.map((x) => (x.id === s.id ? s : x)) }, s];
@@ -251,6 +253,45 @@ test("editing a section re-pays only the layers whose key changed", async () => 
   } finally {
     restore();
   }
+});
+
+test("a corpus group gathers and writes notes once for all its sections", async () => {
+  const { calls, restore } = mockClaude();
+  try {
+    await withDb(async (db) => {
+      const entity = await newPerson(db);
+      const provider = new FakeProvider();
+      const opts: RunSectionOptions = { provider, fetcher: new FakeFetcher(), log: () => {} };
+      const run = (id: string, extra: RunSectionOptions = {}) =>
+        runSection(db, entity, playbook, sectionOf(id), config, registry, { ...opts, ...extra });
+
+      const first = await run("convictions");
+      assert.equal(first.status, "succeeded", JSON.stringify(first));
+      const second = await run("ongoing_cases");
+      assert.ok(second.status === "succeeded" && second.corpusReused && second.notesReused);
+      assert.deepEqual([calls.plan, calls.triage, calls.notes, calls.extract, provider.calls.length], [1, 1, 1, 2, 2]);
+      const corpora = await db.select().from(researchCorpora);
+      assert.deepEqual(corpora.map((c) => c.sectionId), ["legal"], "one corpus, stored under the group id");
+      assert.match(calls.notesPrompts[0]!, /## Criminal convictions\n[\s\S]*## Civil, administrative and regulatory matters\n/);
+
+      // --force re-runs the shared notes once per research of the subject, not once per member.
+      const groupWork = newGroupWork();
+      await run("convictions", { force: true, groupWork });
+      await run("investigative_revelations", { force: true, groupWork });
+      assert.deepEqual([calls.plan, calls.notes, calls.extract], [1, 2, 4]);
+    });
+  } finally {
+    restore();
+  }
+});
+
+test("each member of a group extracts from its own part of the shared notes", () => {
+  const titles = ["Criminal convictions", "Ongoing legal proceedings", "Investigative revelations"];
+  const notes = "Intro.\n\n## Criminal convictions\nBismuth, final 2024.\n\n### Details\nMore.\n\n**Ongoing legal proceedings:**\nLibya, appeal.\n\n## Investigative revelations\nNothing relevant.";
+  assert.equal(notesPart(notes, titles[0]!, titles), "Bismuth, final 2024.\n\n### Details\nMore.");
+  assert.equal(notesPart(notes, titles[1]!, titles), "Libya, appeal.");
+  assert.equal(notesPart(notes, titles[2]!, titles), "Nothing relevant.");
+  assert.equal(notesPart("No headings at all.", titles[0]!, titles), "No headings at all.", "notes without the heading stay whole");
 });
 
 test("a frozen corpus never gathers: a section without one fails instead of paying", async () => {

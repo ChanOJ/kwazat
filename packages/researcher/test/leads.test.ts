@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { client, resolveConfig, type SubjectContext } from "../src/claude.ts";
-import { loadPlaybook, type ResearchSection } from "../src/playbook.ts";
+import { gatherUnit, loadPlaybook, type ResearchSection } from "../src/playbook.ts";
 import { clearLeadsCache, planSection } from "../src/research.ts";
 import { loadRegistry, selectSources } from "../src/sources.ts";
 import { htmlToText, matterExcerpt, selectMatterSections, wikipediaExcerpts, type WikiApi, type WikiExcerpt } from "../src/wikipedia.ts";
@@ -12,6 +12,16 @@ const config = { ...resolveConfig({ maxSearches: "12" }), searchProvider: "brave
 const registry = loadRegistry(undefined, { generatedAt: "", sources: [], countries: {} });
 const playbook = loadPlaybook("person");
 const sectionOf = (id: string) => playbook.sections.find((s): s is ResearchSection => s.id === id && s.method === "research")!;
+/** A leads section of its own (not in a corpus group), with the given lead kinds and budget. */
+const leadsSection = (id: string, kinds: ResearchSection["matter_leads"], maxSearches: number): ResearchSection => ({
+  ...sectionOf("controversies"),
+  id,
+  matter_leads: kinds,
+  max_searches: maxSearches,
+});
+const ongoing = leadsSection("ongoing", ["criminal_case", "complaint", "conviction"], 8);
+const convictions = leadsSection("convictions", ["conviction"], 8);
+const civil = leadsSection("civil", ["civil", "regulatory", "accusation", "controversy"], 6);
 const sources = selectSources(registry, { countryCodes: ["FR"], types: ["newspaper"], sensitive: false, mode: "preferred", skipUnreachable: false });
 const subject: SubjectContext = {
   label: "Jane Doe",
@@ -134,13 +144,13 @@ test("the planner of a leads section gets the Wikipedia matters, read once per s
   let reads = 0;
   const deps = { log: () => {}, wikipediaExcerpts: async () => (reads++, excerpts) };
   try {
-    const first = await planSection(sectionOf("ongoing_cases"), subject, config, sources, deps);
-    const second = await planSection(sectionOf("convictions"), subject, config, sources, deps);
+    const first = await planSection(ongoing, subject, config, sources, deps);
+    const second = await planSection(convictions, subject, config, sources, deps);
     assert.equal(reads, 1, "Wikipedia read once for both sections");
     assert.equal(prompts.leads.length, 1, "leads extracted once");
     assert.match(prompts.leads[0]!, /<excerpt wikipedia="fr" article="Jane Doe">/);
     assert.ok(first.stages.leads && !second.stages.leads, "the leads' usage is counted once");
-    // Each section gets the kinds of leads it covers (playbooks/person.yaml).
+    // Each section gets the kinds of leads it covers.
     assert.deepEqual(first.leads!.map((l) => l.name), ["Affaire Reso-Garantia", "Affaire Bismuth"], "in the section's kind order");
     assert.deepEqual(second.leads!.map((l) => l.name), ["Affaire Bismuth"]);
     assert.equal(first.allLeads!.length, 3);
@@ -155,7 +165,7 @@ test("the planner of a leads section gets the Wikipedia matters, read once per s
     // A section without leads plans as before; a subject without Wikidata id reads nothing.
     await planSection(sectionOf("political_affiliation"), subject, config, sources, deps);
     assert.doesNotMatch(prompts.plan.at(-1)!, /Leads:|older or less-known/);
-    const none = await planSection(sectionOf("controversies"), { ...subject, wikidataId: null }, config, sources, deps);
+    const none = await planSection(civil, { ...subject, wikidataId: null }, config, sources, deps);
     assert.deepEqual(none.leads, []);
     assert.equal(reads, 1);
     assert.match(prompts.plan.at(-1)!, /Keep the last 2 queries .*\(1\) civil suits .*\(2\) sanctions or findings of regulators/, "the older-matters queries stay without leads");
@@ -178,13 +188,38 @@ test("the leads list stops a few leads past the queries left for them", async ()
   });
   try {
     const deps = { log: () => {}, wikipediaExcerpts: async () => [{ lang: "fr" as const, title: "Jane Doe", text: "x" }] };
-    const out = await planSection(sectionOf("controversies"), subject, config, sources, deps);
+    const out = await planSection(civil, subject, config, sources, deps);
     assert.equal(out.leads!.length, 20);
     // Budget 6, 2 older-matters queries: 4 queries for leads, 3 spare leads shown.
     assert.match(prompts.plan[0]!, /- Matter 7, civil/);
     assert.doesNotMatch(prompts.plan[0]!, /Matter 8\b/);
   } finally {
     m.mock.restore();
+    restore();
+    clearLeadsCache();
+  }
+});
+
+test("a corpus group plans once with the group's leads, budget and older-matters queries", async () => {
+  clearLeadsCache();
+  const { prompts, restore } = mockClaude();
+  const deps = { log: () => {}, wikipediaExcerpts: async () => [{ lang: "fr" as const, title: "Jane Doe", text: "x" }] };
+  try {
+    const unit = gatherUnit(playbook, sectionOf("convictions"), config);
+    assert.equal(unit.section.id, "legal");
+    assert.deepEqual(unit.members.map((m) => m.id), ["convictions", "ongoing_cases", "investigative_revelations", "civil_regulatory"]);
+    assert.equal(gatherUnit(playbook, sectionOf("civil_regulatory"), config).section.id, "legal", "every member maps to the group");
+    const out = await planSection(unit.section, subject, unit.config, sources, deps);
+    // Group budget 20 (per-section cap 12 x 4 members does not bind), 4 older-matters queries.
+    assert.match(prompts.plan[0]!, /Write exactly 20 distinct queries/);
+    assert.match(prompts.plan[0]!, /Keep the last 4 queries .*\(1\) older or minor convictions.*\(2\) complaints.*\(3\) civil suits.*\(4\) sanctions or findings/);
+    assert.deepEqual(out.leads!.map((l) => l.name), ["Affaire Bismuth", "Affaire Reso-Garantia"], "group kinds, controversy left out");
+    // The notes are asked for one part per member, under the members' titles.
+    for (const m of unit.members) assert.ok(unit.section.instructions.includes(`## ${m.title}\n`));
+    // With Claude's own web tools every section stays on its own.
+    const anthropic = gatherUnit(playbook, sectionOf("convictions"), { ...config, searchProvider: "anthropic" });
+    assert.equal(anthropic.section.id, "convictions");
+  } finally {
     restore();
     clearLeadsCache();
   }
