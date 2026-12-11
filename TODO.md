@@ -14,6 +14,16 @@ Open follow-ups not tracked elsewhere. Remove an item once it is done or has its
 - **Digital products privacy source** (2026-12-03): unlock-my-data.com was suggested as open data for a future
   privacy rating of digital products (e.g. WhatsApp vs Signal). Not opened yet: check its
   content and reuse licence before any use (see `sources/README.md` for the licence rule).
+- **Probity score and alerts beyond persons** (2026-12-11): after the person score
+  (`docs/design/probity-score.md`) is validated, design test cases for other entity types:
+  - band supporting a member convicted of violence (`group_response` = supported);
+  - band supporting members accused of sexual violence without conviction: amber alert. Find a
+    source for the claim that most sexual-violence complaints are dismissed or not prosecuted
+    before using it as a rationale;
+  - brand (retail chain) whose majority ownership chain leads to a person a user flags (needs the
+    brand playbook and ownership walk, `red-lines.md` Q10);
+  - institution (private school) with many reported cases of sexual violence and homophobia: needs
+    an institution playbook.
 - **Red lines v1, step 3: verdict on the sheet** (2026-11-21): evaluation (PR #49) and the
   encrypted settings page (PR #50) are merged; the read side on the sheet is not started. Plan:
   `docs/design/red-lines.md`, section 6 "First version (v1)", step 3.
