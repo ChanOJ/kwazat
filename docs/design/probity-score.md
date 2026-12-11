@@ -60,8 +60,8 @@ time of the facts; other countries map by their own maximum in years):
 | 10 years | 6 | corruption, trafic d'influence, détournement de fonds publics, escroquerie en bande organisée, association de malfaiteurs aiming at those |
 | 5 to 7 years | 4 | abus de biens sociaux, escroquerie, abus de confiance, fraude fiscale, recel; agression sexuelle |
 | 1 to 3 years | 2 | financement illégal de campagne, rébellion, provocation publique à la haine, false asset declaration; harcèlement sexuel or moral |
-| Fine only | 1 | diffamation, injure (non aggravated) |
-| Petty offence, civil liability only | 0.5 | traffic offences, civil damages (copyright, missing legal notices) |
+| Fine only | 1 | diffamation, injure (non aggravated), also when a civil court finds them (decided 2026-12-11: the plaintiff, not the person, chooses the civil route) |
+| Petty offence, civil liability only | 0.5 | traffic offences, civil damages (copyright, missing legal notices, abusive procedure) |
 | Administrative sanction by an independent regulator | G of the equivalent offence (e.g. market manipulation 5 y: 4; broadcast insult: 1); 1 when there is none | AMF, Arcom, CNIL, competition authority. Not the fine amount: fines scale with the company's size |
 
 Plus, on a conviction only, what the court itself pronounced (decided 2026-12-11): **+1 per year of
