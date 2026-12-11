@@ -11,6 +11,11 @@ Open follow-ups not tracked elsewhere. Remove an item once it is done or has its
   PR closes, for review on a phone or with others. Recommended database isolation: one schema
   per PR in the staging Serverless SQL database, not the shared staging schema (PR migrations
   must not touch staging data).
+- **Remaining `claude -p` schema retries** (2026-12-11): with fine-grained tool streaming off,
+  about 1 extraction call in 10 still takes a third turn because a `data` object misses a property
+  or has an extra one (`docs/research-cost.md`, "Why the CLI rejected the JSON"). Options: accept
+  extra properties for the CLI and strip them in code; measure with `pnpm extraction-bench` on more
+  subjects first.
 - **Digital products privacy source** (2026-12-03): unlock-my-data.com was suggested as open data for a future
   privacy rating of digital products (e.g. WhatsApp vs Signal). Not opened yet: check its
   content and reuse licence before any use (see `sources/README.md` for the licence rule).

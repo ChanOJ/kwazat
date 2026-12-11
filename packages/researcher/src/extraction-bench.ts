@@ -9,6 +9,7 @@
  *
  * Calls go through `claude -p` (subscription quota, see claude-cli.ts); nothing is stored in the
  * database. Use a copy of the database (`cp -R .data/pglite <dir>`): PGlite allows a single process.
+ * Each call's raw stream-json goes to `<out>/streams`: it shows the answers the CLI rejected.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -16,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { parse } from "yaml";
 import { z } from "zod";
-import { callClaudeCli } from "./claude-cli.ts";
+import { callClaudeCli, SCHEMA_CALL_TURNS, spawnRunner } from "./claude-cli.ts";
 import { extractionRequest, EFFORTS, type Effort, type ExtractedFact } from "./claude.ts";
 import { loadPlaybook, type ResearchSection } from "./playbook.ts";
 
@@ -75,6 +76,8 @@ type RunRecord = {
   run: number;
   model: string;
   numTurns: number | null;
+  /** What the CLI told the model when it re-asked (schema errors, reminders); absent in older runs. */
+  rejections?: string[];
   inputTokens: number;
   outputTokens: number;
   seconds: number;
@@ -113,7 +116,7 @@ async function loadNotes(dbDir: string, wikidataId: string, sectionIds: string[]
 }
 
 export function report(records: RunRecord[], checklist: Checklist): string {
-  const lines = ["| Config | Section | Items per run | Libya items | Coverage per run | Mean coverage | Input tok (mean) | Output tok (mean) | Runs with >1 turn |", "|---|---|---|---|---|---|---|---|---|"];
+  const lines = ["| Config | Section | Items per run | Libya items | Coverage per run | Mean coverage | Input tok (mean) | Output tok (mean) | Runs over 2 turns |", "|---|---|---|---|---|---|---|---|---|"];
   const keys = [...new Set(records.map((r) => `${r.label}\u0000${r.section}`))];
   const missingCount = new Map<string, Map<string, number>>();
   for (const key of keys) {
@@ -132,7 +135,7 @@ export function report(records: RunRecord[], checklist: Checklist): string {
         .map((s) => `${s.covered.length}/${list.checks.length}`)
         .join(", ")} | ${Math.round(mean(scores.map((s) => s.coverage)) * 100)}% | ${Math.round(mean(rs.map((r) => r.inputTokens)) / 100) / 10}k | ${
         Math.round(mean(rs.map((r) => r.outputTokens)) / 100) / 10
-      }k | ${rs.filter((r) => (r.numTurns ?? 1) > 1).length}/${rs.length} |`,
+      }k | ${rs.filter((r) => (r.numTurns ?? 0) > SCHEMA_CALL_TURNS).length}/${rs.length} |`,
     );
   }
   lines.push("", "Details missed (count of runs):");
@@ -140,6 +143,11 @@ export function report(records: RunRecord[], checklist: Checklist): string {
     const [label = "", section = ""] = key.split("\u0000");
     const list = [...miss].sort((a, b) => b[1] - a[1]).map(([id, n]) => `${id} ${n}`);
     lines.push(`- ${label} / ${section}: ${list.join(", ") || "none"}`);
+  }
+  const rejected = records.filter((r) => r.rejections?.length);
+  if (rejected.length) {
+    lines.push("", "CLI rejections (what the model was told before writing its answer again):");
+    for (const r of rejected) lines.push(`- ${r.label} / ${r.section} #${r.run} (${r.numTurns} turns): ${r.rejections!.map((m) => m.replace(/\s+/g, " ")).join(" | ")}`);
   }
   return lines.join("\n");
 }
@@ -191,7 +199,7 @@ async function main() {
   }
 
   if (!values.out) throw new Error("--out <dir> is required");
-  fs.mkdirSync(values.out, { recursive: true });
+  fs.mkdirSync(path.join(values.out, "streams"), { recursive: true });
   const runsFile = path.join(values.out, "runs.jsonl");
   const playbook = loadPlaybook(values.playbook);
   const system = values.system ? fs.readFileSync(values.system, "utf8") : undefined;
@@ -217,11 +225,19 @@ async function main() {
       const started = Date.now();
       const record: RunRecord = { config: job.config.name, label, section: job.sectionId, run: job.run, model: job.config.model, numTurns: null, inputTokens: 0, outputTokens: 0, seconds: 0, facts: [] };
       try {
-        const cli = await callClaudeCli({ model: job.config.model, effort: job.config.effort, system: system ?? req.system, user: req.user, schema: req.schema });
+        // The raw stream-json of each call is kept: it shows the answers the CLI rejected.
+        const stream = path.join(values.out!, "streams", `${label.replace(/[^\w.-]+/g, "_")}-${job.sectionId}-${job.run}.jsonl`);
+        const run: typeof spawnRunner = async (...a) => {
+          const out = await spawnRunner(...a);
+          fs.writeFileSync(stream, out);
+          return out;
+        };
+        const cli = await callClaudeCli({ model: job.config.model, effort: job.config.effort, system: system ?? req.system, user: req.user, schema: req.schema }, run);
         const u = cli.usage;
         Object.assign(record, {
           model: cli.model,
           numTurns: cli.numTurns ?? null,
+          rejections: cli.rejections,
           inputTokens: u.inputTokens + u.cacheWriteTokens + u.cacheReadTokens,
           outputTokens: u.outputTokens,
           facts: (cli.structured as { facts?: ExtractedFact[] }).facts ?? [],
