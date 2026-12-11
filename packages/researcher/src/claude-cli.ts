@@ -23,8 +23,15 @@ export type CliRequest = {
   /** JSON Schema of a structured answer, validated by the CLI (see `structured`). */
   schema?: Record<string, unknown>;
 };
-/** `numTurns` above 1 means the CLI asked the model again (e.g. a `--json-schema` answer it rejected). */
-export type CliResult = { text: string; usage: Usage; model: string; structured?: unknown; numTurns?: number };
+/**
+ * `numTurns`: model turns. With a schema, 2 is normal (the StructuredOutput tool call, then a
+ * short final turn); each extra turn is the CLI rejecting the answer and the model writing it
+ * again. `rejections` holds what the CLI told the model each time (tool errors, reminders).
+ */
+export type CliResult = { text: string; usage: Usage; model: string; structured?: unknown; numTurns?: number; rejections: string[] };
+
+/** Turns of a normal `--json-schema` call: the StructuredOutput tool call, then the final turn. */
+export const SCHEMA_CALL_TURNS = 2;
 
 /** Runs the CLI with arguments and stdin, returns its stdout. Replaced in tests. */
 export type CliRunner = (args: string[], stdin: string, options: { cwd: string; env: Record<string, string> }) => Promise<string>;
@@ -37,7 +44,10 @@ export function cliArgs(req: CliRequest): string[] {
     "--model", req.model,
     "--effort", req.effort,
     "--system-prompt", req.system,
-    "--output-format", "json",
+    // stream-json (which needs --verbose) rather than json: the final result is the same object,
+    // and the messages before it show why the CLI re-asked the model (see `rejections`).
+    "--output-format", "stream-json",
+    "--verbose",
     "--tools", "",
     // No CLAUDE.md, skills, plugins, hooks or output style of the developer's own setup.
     "--safe-mode",
@@ -58,10 +68,19 @@ const CLI_ENV_KEYS = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_AL
  * subscription login) and no variable of a calling agent session changes its behaviour.
  */
 export function cliEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
-  return Object.fromEntries(CLI_ENV_KEYS.flatMap((k) => (env[k] === undefined ? [] : [[k, env[k]]])));
+  return { ...Object.fromEntries(CLI_ENV_KEYS.flatMap((k) => (env[k] === undefined ? [] : [[k, env[k]]]))), ...CLI_SETTINGS };
 }
 
-const spawnRunner: CliRunner = (args, stdin, { cwd, env }) =>
+/**
+ * Fine-grained tool streaming off. With it (the CLI's default on the Anthropic API), the API
+ * streams the StructuredOutput tool input without checking that it is valid JSON, and Haiku's
+ * 20-25 KB extraction answers came back unparsable in about a third of the calls, each one
+ * costing a full extra turn (Q329 benchmark, 2026-12-11, docs/research-cost.md).
+ */
+const CLI_SETTINGS = { CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING: "false" };
+
+/** The default runner: spawns `claude` (or KWAZAT_CLAUDE_BIN). */
+export const spawnRunner: CliRunner = (args, stdin, { cwd, env }) =>
   new Promise((resolve, reject) => {
     const bin = process.env.KWAZAT_CLAUDE_BIN || "claude";
     const child = spawn(bin, args, { cwd, env: env as NodeJS.ProcessEnv, stdio: ["pipe", "pipe", "pipe"], timeout: CLI_TIMEOUT_MS });
@@ -79,22 +98,65 @@ const spawnRunner: CliRunner = (args, stdin, { cwd, env }) =>
   });
 
 type CliJson = {
+  type?: string;
   result?: string;
   is_error?: boolean;
   usage?: { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number };
   modelUsage?: Record<string, unknown>;
   structured_output?: unknown;
   num_turns?: number;
+  message?: { content?: unknown };
 };
 
-/** Parses the CLI's JSON result. Cost is 0: the subscription pays, not the API account. */
-export function parseCliOutput(stdout: string, requestedModel: string): CliResult {
-  let data: CliJson;
-  try {
-    data = JSON.parse(stdout) as CliJson;
-  } catch {
-    throw new Error(`Unexpected output from claude -p: ${stdout.slice(0, 300)}`);
+type ContentBlock = { type?: string; text?: string; content?: unknown; is_error?: boolean };
+
+const REJECTION_MAX_CHARS = 600;
+
+const blockText = (content: unknown): string =>
+  typeof content === "string"
+    ? content
+    : Array.isArray(content)
+      ? content.map((b: ContentBlock) => (typeof b?.text === "string" ? b.text : "")).join(" ")
+      : "";
+
+/**
+ * What the CLI sent back to the model during the call (stream-json `user` messages): tool
+ * errors such as "Output does not match required schema: ..." and reminders to call the tool.
+ * The prompt itself is not echoed in the stream.
+ */
+function rejectionsOf(events: CliJson[]): string[] {
+  const out: string[] = [];
+  for (const e of events) {
+    if (e.type !== "user") continue;
+    const content = e.message?.content;
+    const blocks: ContentBlock[] = Array.isArray(content) ? content : [{ type: "text", text: blockText(content) }];
+    for (const b of blocks) {
+      const text = b.type === "tool_result" ? (b.is_error ? blockText(b.content) : "") : b.type === "text" ? (b.text ?? "") : "";
+      if (text.trim()) out.push(text.trim().slice(0, REJECTION_MAX_CHARS));
+    }
   }
+  return out;
+}
+
+/**
+ * Parses the CLI's output: stream-json (one event per line, the last one the result) or a single
+ * JSON result. Cost is 0: the subscription pays, not the API account.
+ */
+export function parseCliOutput(stdout: string, requestedModel: string): CliResult {
+  let events: CliJson[];
+  try {
+    events = stdout
+      .split("\n")
+      .filter((l) => l.trim())
+      .map((l) => JSON.parse(l) as CliJson);
+  } catch {
+    try {
+      events = [JSON.parse(stdout) as CliJson];
+    } catch {
+      throw new Error(`Unexpected output from claude -p: ${stdout.slice(0, 300)}`);
+    }
+  }
+  const data = events.findLast((e) => e.type === "result") ?? events.at(-1) ?? {};
   if (data.is_error || typeof data.result !== "string") {
     throw new Error(`claude -p failed: ${data.result ?? "no result"}`);
   }
@@ -107,7 +169,14 @@ export function parseCliOutput(stdout: string, requestedModel: string): CliResul
     cacheReadTokens: u.cache_read_input_tokens ?? 0,
   };
   const model = Object.keys(data.modelUsage ?? {})[0] ?? requestedModel;
-  return { text: data.result.trim(), usage, model, structured: data.structured_output, numTurns: data.num_turns };
+  return { text: data.result.trim(), usage, model, structured: data.structured_output, numTurns: data.num_turns, rejections: rejectionsOf(events) };
+}
+
+/** One line for the log when a schema call needed more than the normal turns, else null. */
+export function retryWarning(result: CliResult): string | null {
+  if ((result.numTurns ?? 0) <= SCHEMA_CALL_TURNS && !result.rejections.length) return null;
+  const why = result.rejections.length ? result.rejections.map((r) => r.replace(/\s+/g, " ")).join(" | ") : "no rejection message";
+  return `claude -p (${result.model}): ${result.numTurns ?? "?"} turns, ${result.rejections.length} rejection(s): ${why}`;
 }
 
 export async function callClaudeCli(req: CliRequest, run: CliRunner = spawnRunner): Promise<CliResult> {
@@ -122,6 +191,8 @@ export async function callClaudeCli(req: CliRequest, run: CliRunner = spawnRunne
         throw new Error(`claude -p returned no structured output: ${result.text.slice(0, 200)}`);
       }
     }
+    const warning = req.schema ? retryWarning(result) : null;
+    if (warning) console.warn(warning);
     return result;
   } finally {
     await rm(cwd, { recursive: true, force: true });

@@ -231,7 +231,38 @@ Results on 2026-12-11 (Q329 notes of the same day, 3 runs per config and section
 - Every `claude -p --json-schema` call takes at least 2 turns (the answer is a tool call, then a
   short final turn; inferred from the constant input of 2-turn calls). A third or fourth turn is the CLI re-asking after it rejected the JSON: input then
   grows by 14-23k tokens per extra turn and output roughly doubles. That retry, not the model,
-  makes most of the token spread above.
+  makes most of the token spread above. Fixed below.
+
+### Why the CLI rejected the JSON
+
+`claude -p --json-schema` gives the model a StructuredOutput tool whose input schema is ours. Unlike
+the API's `json_schema` output format, the tool is not strict (no constrained decoding; strict mode
+sits behind a CLI feature flag that is off), so the CLI checks the answer itself and, when it
+fails, sends the error back and the model writes the whole answer again. `callClaudeCli` now reads
+the CLI's `stream-json` output: the messages it sent back are kept as `rejections`, logged when a
+call takes more than 2 turns, and listed by `pnpm extraction-bench` (which also keeps each call's
+raw stream under `<out>/streams`).
+
+On Q329 (Haiku high, 2026-12-11) two kinds of rejection showed up:
+
+- "could not be parsed as JSON": 7 of the 10 rejected answers, mostly the 20-25 KB controversies
+  answers. The cause is the CLI's fine-grained tool streaming (on by default with the Anthropic
+  API): the tool input is streamed without the API checking it is valid JSON. Asking the model to
+  avoid double quotes did not help (6 of 10 calls over 2 turns). `cliEnv()` now sets
+  `CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING=false`, and this kind disappeared.
+- Schema errors: a `data` object without one of its properties (`role`, `title`) or with one too
+  many (`sources`, `source_note`). About 1 call in 10 still has one; not fixed (relaxing the
+  schema for the CLI would need a normalisation step and loses the retry that fills the field).
+
+Haiku high, 5 runs per section, Q329 notes of 2026-12-11 (tokens: means per call, in = input +
+cache reads + cache writes):
+
+| Setting | Calls over 2 turns | Tokens in / out, ongoing | Tokens in / out, controversies | Coverage, ongoing / controversies | Time per call |
+|---|---|---|---|---|---|
+| Fine-grained tool streaming on (before) | 4 of 10 | 14.1k / 19.4k | 40.5k / 32.9k | 94% / 100% | 92 s |
+| Fine-grained tool streaming off | 2 of 10 | 13.6k / 17.2k | 22.1k / 26.3k | 100% / 100% | 77 s |
+
+Totals for the 10 calls: input 273k -> 178k (-35%), output 262k -> 217k (-17%).
 
 Decision (2026-12-11): the one-item-per-matter rule, and Haiku at high effort for the extraction
 (`EXTRACTION_EFFORT` in `claude.ts`; under 2 cents per section on the API, streamed with a 32k
