@@ -40,11 +40,14 @@ prosecutor is a finding (M 0.4), and the same breach later tried in court is the
 unlawful act). A restitution without fault (an advance repaid for a cancelled event, a contract
 unwound) is shown, not scored.
 
-**Acts of state** (decided 2026-12-11): a military or intelligence operation decided by a head of
-state or government in office is a political decision, not a matter of personal probity: shown,
-not scored, whatever its gravity (users judge it through their own red lines). It is scored only
-if a court charges or convicts the person for it; the people who carried it out are judged on
-their own sheets.
+**Acts of state** (decided 2026-12-11, widened the same day): an official act of a head of state
+or government, or of a minister, in office (a military or intelligence operation, a budget, a
+decree, an appointment made within their powers) is a political decision, not a matter of personal
+probity: shown, not scored, whatever its gravity (users judge it through their own red lines). A
+complaint or an accusation against such an act changes nothing: it is scored only if a court
+charges or convicts the person for it. The people who carried it out are judged on their own
+sheets. Personal gain, or an act outside the office's powers (influence over a decision that is
+not theirs to take), is not an act of state.
 
 ## 2. Formula
 
