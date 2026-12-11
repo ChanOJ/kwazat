@@ -254,6 +254,8 @@ export const fallbackFor = (model: string) =>
 
 export type SubjectContext = {
   label: string;
+  /** Other names (Wikidata aliases), used to find the passages about the subject. */
+  aliases?: string[];
   wikidataId: string | null;
   description: string | null;
   /** "person" (default) or "band" (music group). */
@@ -561,6 +563,10 @@ const EXTRACTION_SYSTEM = `You convert research notes into structured JSON for a
   (e.g. a lower confidence) instead.
 - If the notes report nothing relevant, return empty arrays.`;
 
+// The retrieved URLs in the prompt look redundant with the notes (and `verified` is computed in
+// code), but without them Haiku extracts 2-3x fewer, coarser items and drops details (A/B test on
+// Q329, 2026-12-11, docs/research-cost.md): keep them. (Kept outside the function: its source is
+// part of EXTRACTION_FINGERPRINT.)
 /** The extraction request (system prompt, user message, schema), shared with the extraction benchmark. */
 export function extractionRequest(section: ResearchSection, subject: SubjectContext, notes: string, retrievedUrls: string[]) {
   const user = `Subject: ${subject.label}${subject.wikidataId ? ` (${subject.wikidataId})` : ""}

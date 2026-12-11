@@ -131,6 +131,7 @@ export function subjectOf(entity: Entity): SubjectContext {
   };
   return {
     label: entity.label,
+    aliases: entity.aliases,
     wikidataId: wikidataIdOf(entity),
     description: entity.description,
     kind: entity.type === "band" ? "band" : "person",

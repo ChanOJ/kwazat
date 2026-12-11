@@ -22,6 +22,53 @@ prices in `claude.ts`. Runs now store the exact split in `section_runs.usage.sta
 So the notes step dominates: reusing the gathered sources saves the Brave queries, and reusing
 the notes is what saves real money.
 
+### What the notes input is made of
+
+Measured on the six person sections of Q329 (2026-12-11, `--llm-backend claude-cli`, about 370k
+input and 99k output tokens): the notes calls take 31-50k input tokens each, the extractions
+7-32k (and 3-21k output). `claude -p` adds almost nothing: about 700 cached tokens per call (its
+own prefix), the rest is our prompt. In the notes prompt, per section:
+
+| Part | Share |
+|---|---|
+| Brave extra snippets (up to 5 per result, 36-57 results) | 55-70% |
+| `<document>` headers (URL, outlet, tier, date) | 11-13% |
+| Titles and main snippets | 10% |
+| Text of the pages read in full (0-4 pages, mostly 3-5k chars) | 0-23% |
+
+So page text is not the main cost; the number of search results is. 28% of the results of a
+subject come back in more than one section (convictions, ongoing cases, controversies...), and
+each section's notes read them again.
+
+### Trimming the notes documents
+
+`passages.ts` trims the documents before the notes call, without dropping a fact:
+
+- a page longer than 6,000 characters keeps its lead and the passages naming the subject (label,
+  Wikidata aliases, surname; for bands the members), with one passage on each side; a page that
+  never names the subject is kept whole;
+- a sentence (60+ characters) already given by an earlier document of the section is dropped,
+  and the document's `repeats` attribute lists those documents, so corroboration stays visible;
+- an extra snippet of a page read in full is dropped when the page text contains it.
+
+Measured on Q329 (2026-12-11, `--frozen-corpus --force --llm-backend claude-cli`, same stored
+corpus as the run before the change; input = uncached + cache read + cache write tokens): notes
+input 242.8k -> 225.7k (-7%, -17% on the section with a long page), notes output 31.1k -> 33.5k,
+sources marked `verified` 100% in both runs. The notes kept the same findings (checked on
+ongoing cases: same cases, same details, a few more).
+
+### Do not drop the retrieved URLs from the extraction prompt
+
+The extraction prompt lists every retrieved URL (36-57 per section, about 2k tokens). It looks
+redundant (the notes carry the URLs, `verified` is computed in code), but an A/B test on the
+same ongoing-cases notes (3 Haiku runs each, 2026-12-11) gave 11, 10 and 6 items with the list
+and 5, 4 and 3 without, the shorter extractions dropping details (compensation owed to Libya,
+loss of voting rights, the final Bismuth conviction). Keep the list.
+
+The same test showed how much the extraction varied on identical input (6 to 11 items); the
+item granularity rule and the effort chosen since are in "Extraction: model, effort and item
+granularity" below.
+
 ## Cache layers
 
 | Layer | Table | Key | Reused when |
