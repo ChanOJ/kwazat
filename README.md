@@ -101,8 +101,8 @@ Defaults are tuned for cost during the design phase. Override with CLI flags or 
 | `--research-model` | `KWAZAT_RESEARCH_MODEL` | `claude-sonnet-5-5` | Web research: judgement, cross-checking, homonyms |
 | `--extract-model` | `KWAZAT_EXTRACT_MODEL` | `claude-haiku-5-5` | Mechanical notes → JSON conversion |
 | `--effort` | `KWAZAT_RESEARCH_EFFORT` | `medium` | `low` / `medium` / `high` / `xhigh` / `max` |
-| `--max-searches` | `KWAZAT_MAX_SEARCHES` | `4` | Cap per section (each search is billed ~$0.01) |
-| `--max-fetches` | `KWAZAT_MAX_FETCHES` | `2` | Cap per section (pages read in full) |
+| `--max-searches` | `KWAZAT_MAX_SEARCHES` | `4` | Searches per section, never above the section's `max_searches` in the playbook (person: 8/8/8/6/5/6, so at most 41 per person). Brave $0.005 per search, Anthropic web search $0.01 |
+| `--max-fetches` | `KWAZAT_MAX_FETCHES` | `2` | Pages read in full per section, never above the section's `max_fetches` (fetches are free; each page adds notes input tokens) |
 | `--search-provider` | `KWAZAT_SEARCH_PROVIDER` | `brave` | `brave` (Web Search + KwazatBot), `brave-context` (LLM Context passages, trimmed to snippets for publishers refusing AI), or `anthropic` (Claude web tools) |
 | `--source-mode` | `KWAZAT_SOURCE_MODE` | `auto` | `auto`, `restricted` or `preferred` (see sources/README.md) |
 
