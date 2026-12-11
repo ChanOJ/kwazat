@@ -9,6 +9,11 @@ people with uncalibrated scores do not belong in a public repository).
   weights are editorial choices. This proposal brings numbers back (two notes, section 3), so it must keep editorial
   choices few, fixed, public and tied to objective inputs: the maximum penalty set by law, the
   procedural stage, the person's role. The remaining choices are the constants below.
+- **Generic rules only** (decided 2026-12-11): the score runs on hundreds or thousands of people,
+  so no rule names a person, a case or a country's particular affair. Besides the weights, the
+  only rules allowed are generic ones, such as "when in doubt about X, do Y to confirm or rule it
+  out". A manual review that settles one person's matter must be expressible as such a rule, or
+  it changes nothing.
 - Alerts ("far right", "sexual violence"...) stay **red lines**: chosen by each user, evaluated on
   the device, never a Kwazat label. Both notes are the same for everyone and says nothing
   about opinions or party.
@@ -22,13 +27,27 @@ matter, not separate facts: an appeal ruling replaces the first-instance ruling.
 also handled by a regulator, a parliament or the press counts once: its M is the higher of its
 latest official stage and its press stage (a fresh investigation does not erase three press
 investigations), except after an acquittal, where it is 0.
-Related recovery orders (e.g. repaying the European Parliament) are part of the matter.
+Related recovery orders (e.g. repaying the European Parliament) are part of the matter. Two
+reports of the same facts (a later article, another account in the same investigation) are the
+same matter.
 
-**Acts of state** (decided 2026-12-11): a military or intelligence operation decided by a head of
-state or government in office is a political decision, not a matter of personal probity: shown,
-not scored, whatever its gravity (users judge it through their own red lines). It is scored only
-if a court charges or convicts the person for it; the people who carried it out are judged on
-their own sheets.
+**Campaign accounts** (decided 2026-12-11): a reimbursement decision (expenses held not
+electoral, account approved after reformation, reimbursement reduced) finds no breach: shown, not
+scored. A rejection for breaking a rule (spending cap, prohibited donation) or a referral to the
+prosecutor is a finding (M 0.4), and the same breach later tried in court is the same matter.
+
+**Civil decisions** are scored only when they find a fault or a breach (damages, injunction for an
+unlawful act). A restitution without fault (an advance repaid for a cancelled event, a contract
+unwound) is shown, not scored.
+
+**Acts of state** (decided 2026-12-11, widened the same day): an official act of a head of state
+or government, or of a minister, in office (a military or intelligence operation, a budget, a
+decree, an appointment made within their powers) is a political decision, not a matter of personal
+probity: shown, not scored, whatever its gravity (users judge it through their own red lines). A
+complaint or an accusation against such an act changes nothing: it is scored only if a court
+charges or convicts the person for it. The people who carried it out are judged on their own
+sheets. Personal gain, or an act outside the office's powers (influence over a decision that is
+not theirs to take), is not an act of state.
 
 ## 2. Formula
 
@@ -98,12 +117,22 @@ consortium (ICIJ) counts as one. For a revelation, G is the gravity of the offen
 revelation that alleges no breach of a law or rule is a **controversy**: shown, not scored. The
 person's denial and right of reply are always shown next to it.
 
+**Sources and doubts** (decided 2026-12-11): only outlets of the source registry count. A matter
+known only from an outlet outside it is shown, not scored, and queued for a re-check. When there is
+a doubt, the pipeline looks it up before scoring rather than guessing:
+
+- a trial, hearing or appeal whose date has passed with no outcome reported: search for the
+  outcome; if none is found, score the last confirmed stage with low confidence;
+- an announced complaint: search for its filing; if none is found, it is a public accusation;
+- a matter that may duplicate another one (same facts, same reporting): compare dates, parties and
+  sources; merge when they match.
+
 ### I, imputation: who is concerned
 
 | Role | I |
 |---|---|
 | The person (defendant, author, or named as having acted) | 1.0 |
-| A legal entity the person led or controlled at the time of the facts (company, party, association), sanctioned without a personal charge | 0.5 |
+| A legal entity the person led or controlled at the time of the facts (company, party, association), sanctioned or sued without a personal charge (also when the person is only named as part of a group, e.g. "the family", with no act of their own alleged) | 0.5 |
 | Anyone else: relatives, associates, staff, entities the person did not lead | 0 (shown under "around them"; covered by entity red lines) |
 
 A matter counts once, with the highest I that applies.

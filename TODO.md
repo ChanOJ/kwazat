@@ -24,6 +24,11 @@ Open follow-ups not tracked elsewhere. Remove an item once it is done or has its
   "Takieddine" on both Sarkozy's and Bruni's sheets), linked from each person's facts with their
   own role, stage and imputation. Today each section run stores its own facts per person, so the
   same affair gets different names. Needed before the probity score and its fact lists ship.
+- **Probity doubt checks in the pipeline** (2026-12-11): the generic doubt rules of
+  `docs/design/probity-score.md` ("Sources and doubts": missing outcome of a past trial, announced
+  complaint never confirmed, possible duplicate) are applied by hand today. The manual pass found a
+  2021 acquittal the legal research had missed. Add them as follow-up searches in the legal corpus
+  group, then check the result on the 20-person probity set with `--frozen-corpus` where possible.
 - **Probity score and alerts beyond persons** (2026-12-11): after the person score
   (`docs/design/probity-score.md`) is validated, design test cases for other entity types:
   - band supporting a member convicted of violence (`group_response` = supported);
