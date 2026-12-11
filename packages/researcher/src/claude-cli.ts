@@ -18,7 +18,7 @@ export type CliRequest = { model: string; effort: Effort; system: string; user: 
 export type CliResult = { text: string; usage: Usage; model: string };
 
 /** Runs the CLI with arguments and stdin, returns its stdout. Replaced in tests. */
-export type CliRunner = (args: string[], stdin: string, options: { cwd: string; env: NodeJS.ProcessEnv }) => Promise<string>;
+export type CliRunner = (args: string[], stdin: string, options: { cwd: string; env: Record<string, string> }) => Promise<string>;
 
 const CLI_TIMEOUT_MS = 10 * 60_000;
 
@@ -47,14 +47,14 @@ const CLI_ENV_KEYS = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_AL
  * The child's environment: an allowlist, so no API credentials reach it (the CLI uses the
  * subscription login) and no variable of a calling agent session changes its behaviour.
  */
-export function cliEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return Object.fromEntries(CLI_ENV_KEYS.filter((k) => env[k] !== undefined).map((k) => [k, env[k]]));
+export function cliEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  return Object.fromEntries(CLI_ENV_KEYS.flatMap((k) => (env[k] === undefined ? [] : [[k, env[k]]])));
 }
 
 const spawnRunner: CliRunner = (args, stdin, { cwd, env }) =>
   new Promise((resolve, reject) => {
     const bin = process.env.KWAZAT_CLAUDE_BIN || "claude";
-    const child = spawn(bin, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], timeout: CLI_TIMEOUT_MS });
+    const child = spawn(bin, args, { cwd, env: env as NodeJS.ProcessEnv, stdio: ["pipe", "pipe", "pipe"], timeout: CLI_TIMEOUT_MS });
     let out = "";
     let err = "";
     child.stdout.on("data", (d) => (out += d));

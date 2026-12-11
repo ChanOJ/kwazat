@@ -16,7 +16,7 @@ const ok = JSON.stringify({
 });
 
 test("the CLI runs isolated: own system prompt, no tools, nothing saved, prompt on stdin", async () => {
-  let seen: { args: string[]; stdin: string; cwd: string; env: NodeJS.ProcessEnv } | undefined;
+  let seen: { args: string[]; stdin: string; cwd: string; env: Record<string, string> } | undefined;
   const run: CliRunner = async (args, stdin, { cwd, env }) => {
     seen = { args, stdin, cwd, env };
     assert.ok(existsSync(cwd), "runs in a fresh empty directory");
