@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
 import type { Playbook, ResearchSection } from "./playbook.ts";
 import { blockedDomainsFromError, recordBlocked } from "./access.ts";
+import { callClaudeCli } from "./claude-cli.ts";
 import type { SourceSelection } from "./sources.ts";
 import { SEARCH_PROVIDERS, type SearchProviderId } from "./search/index.ts";
 
@@ -28,11 +29,11 @@ export type RunConfig = {
   sourceMode: "auto" | "restricted" | "preferred";
   /** Web search provider (see search/index.ts); "anthropic" uses Claude's server-side web tools. */
   searchProvider: SearchProviderId;
-  /** Who writes the notes: the API, or the local Claude Code CLI on a subscription (local runs only, see claude-cli.ts). */
-  notesBackend: NotesBackend;
+  /** Who answers every Claude call (plan, triage, notes, extraction): the API, or the local Claude Code CLI on a subscription (local runs only, see claude-cli.ts). */
+  llmBackend: LlmBackend;
 };
 
-export type NotesBackend = "api" | "claude-cli";
+export type LlmBackend = "api" | "claude-cli";
 
 export const DEFAULT_CONFIG: RunConfig = {
   researchModel: "claude-sonnet-5-5",
@@ -42,7 +43,7 @@ export const DEFAULT_CONFIG: RunConfig = {
   maxFetches: 2,
   sourceMode: "auto",
   searchProvider: "brave",
-  notesBackend: "api",
+  llmBackend: "api",
 };
 
 function parseIntOr(value: string | undefined, fallback: number): number {
@@ -65,19 +66,19 @@ export function resolveConfig(overrides: Partial<Record<keyof RunConfig, string 
     maxFetches: parseIntOr(overrides.maxFetches ?? env.KWAZAT_MAX_FETCHES, DEFAULT_CONFIG.maxFetches),
     sourceMode: parseSourceMode(overrides.sourceMode ?? env.KWAZAT_SOURCE_MODE),
     searchProvider: parseProvider(overrides.searchProvider ?? env.KWAZAT_SEARCH_PROVIDER),
-    notesBackend: parseNotesBackend(overrides.notesBackend ?? env.KWAZAT_NOTES_BACKEND),
+    llmBackend: parseLlmBackend(overrides.llmBackend ?? env.KWAZAT_LLM_BACKEND),
   };
   // With Claude's server-side web tools, search and notes are one API call: nothing to hand over.
-  if (config.notesBackend === "claude-cli" && config.searchProvider === "anthropic") {
-    throw new Error("--notes-backend claude-cli needs a search provider other than anthropic");
+  if (config.llmBackend === "claude-cli" && config.searchProvider === "anthropic") {
+    throw new Error("--llm-backend claude-cli needs a search provider other than anthropic");
   }
   return config;
 }
 
-function parseNotesBackend(value: string | undefined): NotesBackend {
-  if (!value) return DEFAULT_CONFIG.notesBackend;
+function parseLlmBackend(value: string | undefined): LlmBackend {
+  if (!value) return DEFAULT_CONFIG.llmBackend;
   if (value === "api" || value === "claude-cli") return value;
-  throw new Error(`Invalid notes backend "${value}" (api, claude-cli)`);
+  throw new Error(`Invalid LLM backend "${value}" (api, claude-cli)`);
 }
 
 function parseProvider(value: string | undefined): SearchProviderId {
@@ -93,7 +94,7 @@ function parseSourceMode(value: string | undefined): RunConfig["sourceMode"] {
 }
 
 export const describeConfig = (c: RunConfig) =>
-  `search ${c.searchProvider} · research ${c.researchModel} (effort ${c.researchEffort}, ≤${c.maxSearches} searches, ≤${c.maxFetches} fetches, sources ${c.sourceMode}${c.notesBackend === "claude-cli" ? ", notes via claude -p" : ""}) · extraction ${c.extractModel}`;
+  `search ${c.searchProvider} · research ${c.researchModel} (effort ${c.researchEffort}, ≤${c.maxSearches} searches, ≤${c.maxFetches} fetches, sources ${c.sourceMode}}) · extraction ${c.extractModel}${c.llmBackend === "claude-cli" ? " · all Claude calls via claude -p (subscription)" : ""}`;
 
 // --- Cost estimation -------------------------------------------------------------------------
 
@@ -564,19 +565,8 @@ export async function extract(
   config: RunConfig,
 ): Promise<Extraction> {
   const model = config.extractModel;
-  const message = await client.beta.messages.create({
-    model,
-    max_tokens: 16000,
-    ...fallbackFor(model),
-    system: EXTRACTION_SYSTEM,
-    output_config: {
-      effort: "low",
-      format: { type: "json_schema", schema: extractionSchema(section) },
-    },
-    messages: [
-      {
-        role: "user",
-        content: `Subject: ${subject.label}${subject.wikidataId ? ` (${subject.wikidataId})` : ""}
+  const schema = extractionSchema(section);
+  const user = `Subject: ${subject.label}${subject.wikidataId ? ` (${subject.wikidataId})` : ""}
 Section: ${section.title}
 
 <research_notes>
@@ -585,9 +575,19 @@ ${notes || "(empty)"}
 
 <retrieved_urls>
 ${retrievedUrls.join("\n")}
-</retrieved_urls>`,
-      },
-    ],
+</retrieved_urls>`;
+  if (config.llmBackend === "claude-cli") {
+    const cli = await callClaudeCli({ model, effort: "low", system: EXTRACTION_SYSTEM, user, schema: schema as Record<string, unknown> });
+    const parsed = cli.structured as { facts?: ExtractedFact[]; relations?: ExtractedRelation[] };
+    return { facts: parsed.facts ?? [], relations: parsed.relations ?? [], usage: cli.usage };
+  }
+  const message = await client.beta.messages.create({
+    model,
+    max_tokens: 16000,
+    ...fallbackFor(model),
+    system: EXTRACTION_SYSTEM,
+    output_config: { effort: "low", format: { type: "json_schema", schema } },
+    messages: [{ role: "user", content: user }],
   });
   assertNotRefused(message);
   if (message.stop_reason === "max_tokens") throw new Error("Extraction truncated (max_tokens)");

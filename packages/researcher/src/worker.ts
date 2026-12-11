@@ -51,7 +51,7 @@ export async function runResearchJob(db: Db, payload: ResearchPayload, log: (lin
   const config = resolveConfig();
   const missing = missingResearchKeys(config);
   if (missing) throw new Error(missing);
-  if (config.notesBackend !== "api") throw new Error("KWAZAT_NOTES_BACKEND=claude-cli is for local `pnpm research` runs only, not the worker");
+  if (config.llmBackend !== "api") throw new Error("KWAZAT_LLM_BACKEND=claude-cli is for local `pnpm research` runs only, not the worker");
   const playbook = loadPlaybook(payload.type);
   const registry = loadRegistry();
   const sections = playbook.sections.filter((s): s is ResearchSection => s.method === "research");

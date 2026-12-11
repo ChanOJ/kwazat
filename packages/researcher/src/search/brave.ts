@@ -40,8 +40,22 @@ function braveKey(key = process.env.BRAVE_SEARCH_API_KEY): string {
   return key;
 }
 
+/**
+ * One request per interval for the whole process, so parallel sections (research --concurrency)
+ * stay within the plan's rate limit. KWAZAT_BRAVE_MIN_INTERVAL_MS lowers it on larger plans.
+ */
+const MIN_INTERVAL_MS = Number(process.env.KWAZAT_BRAVE_MIN_INTERVAL_MS ?? 1100);
+let nextSlot = 0;
+async function rateLimit() {
+  const now = Date.now();
+  const wait = Math.max(0, nextSlot - now);
+  nextSlot = Math.max(now, nextSlot) + MIN_INTERVAL_MS;
+  if (wait) await new Promise((r) => setTimeout(r, wait));
+}
+
 async function braveGet(url: URL, key: string): Promise<unknown> {
   for (let attempt = 0; ; attempt++) {
+    await rateLimit();
     const res = await fetch(url, { headers: { Accept: "application/json", "X-Subscription-Token": key } });
     // 429: rate limit (1 request per second on small plans).
     if (res.status === 429 && attempt < 3) {
