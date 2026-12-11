@@ -60,7 +60,8 @@ pnpm sheet / lookup / sources / trust       # read-only CLI helpers
 
 **Cost money or need secrets (via `pass-cli`, `secrets.env` holds only `pass://Kwazat/...`
 references): never run them without the user's explicit OK, and never from a sandbox:**
-`pnpm research`, `pnpm eval`, `pnpm reach`, `pnpm app` (starts the paid research worker), and
+`pnpm research`, `pnpm eval`, `pnpm reach`, `pnpm extraction-bench` (subscription quota, except
+`--score` and `--check-notes`), `pnpm app` (starts the paid research worker), and
 anything under `pnpm infra` (`infra/tofu.sh`, which includes `plan`). `pnpm migrate` against a
 remote `DATABASE_URL` is deploy territory: ask first. Never touch `infra/envs/prod`, `tofu apply`
 or `tofu destroy` on your own.
