@@ -11,7 +11,7 @@ export const client = new Anthropic();
 // --- Run configuration -----------------------------------------------------------------------
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
-const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
+export const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
 /**
  * Models and budgets for a run. Defaults are tuned for cost during the design phase:
@@ -551,21 +551,18 @@ const EXTRACTION_SYSTEM = `You convert research notes into structured JSON for a
 - Use only information present in the notes. Do not add knowledge of your own.
 - Every item needs at least one source, and every source URL must be copied exactly from the
   notes. Drop items that have no source URL in the notes.
+- One item per distinct matter (a case, an affair, a controversy, a revelation, a role). Put
+  everything the notes say about that matter into its one item: each decision with its date,
+  every penalty, acquittal and pending appeal, and the responses. Never split a matter into one
+  item per decision or penalty, and never merge separate matters.
 - Statements are neutral, attributed, and in English. Follow the presumption of innocence.
 - Statements describe facts about the subject only: never mention the notes, the research
   process or what could not be checked. Express uncertainty through the structured fields
   (e.g. a lower confidence) instead.
 - If the notes report nothing relevant, return empty arrays.`;
 
-export async function extract(
-  section: ResearchSection,
-  subject: SubjectContext,
-  notes: string,
-  retrievedUrls: string[],
-  config: RunConfig,
-): Promise<Extraction> {
-  const model = config.extractModel;
-  const schema = extractionSchema(section);
+/** The extraction request (system prompt, user message, schema), shared with the extraction benchmark. */
+export function extractionRequest(section: ResearchSection, subject: SubjectContext, notes: string, retrievedUrls: string[]) {
   const user = `Subject: ${subject.label}${subject.wikidataId ? ` (${subject.wikidataId})` : ""}
 Section: ${section.title}
 
@@ -576,6 +573,18 @@ ${notes || "(empty)"}
 <retrieved_urls>
 ${retrievedUrls.join("\n")}
 </retrieved_urls>`;
+  return { system: EXTRACTION_SYSTEM, user, schema: extractionSchema(section) };
+}
+
+export async function extract(
+  section: ResearchSection,
+  subject: SubjectContext,
+  notes: string,
+  retrievedUrls: string[],
+  config: RunConfig,
+): Promise<Extraction> {
+  const model = config.extractModel;
+  const { user, schema } = extractionRequest(section, subject, notes, retrievedUrls);
   if (config.llmBackend === "claude-cli") {
     const cli = await callClaudeCli({ model, effort: "low", system: EXTRACTION_SYSTEM, user, schema: schema as Record<string, unknown> });
     const parsed = cli.structured as { facts?: ExtractedFact[]; relations?: ExtractedRelation[] };
@@ -622,6 +631,7 @@ export const RESEARCH_FINGERPRINT = fingerprint([
 /** The extraction step alone: when only this changes, the saved research notes can be reused. */
 export const EXTRACTION_FINGERPRINT = fingerprint([
   EXTRACTION_SYSTEM,
+  extractionRequest.toString(),
   extract.toString(),
   extractionSchema.toString(),
   JSON.stringify(SOURCE_SCHEMA),
