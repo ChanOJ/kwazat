@@ -57,7 +57,7 @@ every use of a cached page or a stored corpus, so a later opt-out takes effect a
 
 2. Edit the section's `instructions` (or the playbook `style`) and run again: the corpus is
    reused, only the notes and the extraction are paid. Editing `item_schema` only pays the
-   extraction (Haiku, under a cent).
+   extraction (Haiku at high effort, 1 to 2 cents).
 
 3. To be sure nothing is gathered again, even after editing `search_topic` or the sources,
    replay the stored corpus:
@@ -155,8 +155,10 @@ Results on 2026-12-11 (Q329 notes of the same day, 3 runs per config and section
   grows by 14-23k tokens per extra turn and output roughly doubles. That retry, not the model,
   makes most of the token spread above.
 
-Recommendation: keep the one-item-per-matter rule; use Haiku at high effort for the extraction
-(still under 2 cents per section on the API). Sonnet is not worth its price here.
+Decision (2026-12-11): the one-item-per-matter rule, and Haiku at high effort for the extraction
+(`EXTRACTION_EFFORT` in `claude.ts`; under 2 cents per section on the API, streamed with a 32k
+`max_tokens` for the thinking). Sonnet is not worth its price here. The API path at high effort
+was not measured: the benchmark ran through `claude -p` only.
 
 ## Not done yet
 

@@ -576,6 +576,12 @@ ${retrievedUrls.join("\n")}
   return { system: EXTRACTION_SYSTEM, user, schema: extractionSchema(section) };
 }
 
+/**
+ * High effort: on identical notes it kept 97-99% of the key details against 82-95% at low effort,
+ * for about twice the output tokens (thinking) and time; see docs/research-cost.md.
+ */
+const EXTRACTION_EFFORT: Effort = "high";
+
 export async function extract(
   section: ResearchSection,
   subject: SubjectContext,
@@ -586,18 +592,21 @@ export async function extract(
   const model = config.extractModel;
   const { user, schema } = extractionRequest(section, subject, notes, retrievedUrls);
   if (config.llmBackend === "claude-cli") {
-    const cli = await callClaudeCli({ model, effort: "low", system: EXTRACTION_SYSTEM, user, schema: schema as Record<string, unknown> });
+    const cli = await callClaudeCli({ model, effort: EXTRACTION_EFFORT, system: EXTRACTION_SYSTEM, user, schema: schema as Record<string, unknown> });
     const parsed = cli.structured as { facts?: ExtractedFact[]; relations?: ExtractedRelation[] };
     return { facts: parsed.facts ?? [], relations: parsed.relations ?? [], usage: cli.usage };
   }
-  const message = await client.beta.messages.create({
-    model,
-    max_tokens: 16000,
-    ...fallbackFor(model),
-    system: EXTRACTION_SYSTEM,
-    output_config: { effort: "low", format: { type: "json_schema", schema } },
-    messages: [{ role: "user", content: user }],
-  });
+  // Streamed: thinking at high effort needs a large max_tokens, which the SDK only allows when streaming.
+  const message = await client.beta.messages
+    .stream({
+      model,
+      max_tokens: 32000,
+      ...fallbackFor(model),
+      system: EXTRACTION_SYSTEM,
+      output_config: { effort: EXTRACTION_EFFORT, format: { type: "json_schema", schema } },
+      messages: [{ role: "user", content: user }],
+    })
+    .finalMessage();
   assertNotRefused(message);
   if (message.stop_reason === "max_tokens") throw new Error("Extraction truncated (max_tokens)");
 
@@ -633,6 +642,7 @@ export const EXTRACTION_FINGERPRINT = fingerprint([
   EXTRACTION_SYSTEM,
   extractionRequest.toString(),
   extract.toString(),
+  EXTRACTION_EFFORT,
   extractionSchema.toString(),
   JSON.stringify(SOURCE_SCHEMA),
 ]);
