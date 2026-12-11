@@ -12,13 +12,15 @@ import { renderSheet } from "./sheet.ts";
 import { summarizeTrust, updateTrust } from "./trusttxt.ts";
 
 const RUN_OPTIONS =
-  "[--research-model M] [--extract-model M] [--effort low|medium|high] [--max-searches N] [--max-fetches N] [--source-mode auto|restricted|preferred] [--search-provider brave|brave-context|anthropic]";
+  "[--research-model M] [--extract-model M] [--effort low|medium|high] [--max-searches N] [--max-fetches N] [--source-mode auto|restricted|preferred] [--search-provider brave|brave-context|anthropic] [--notes-backend api|claude-cli]";
 const USAGE = `Usage:
   research <name|Q-id> [--type person|band] [--pick N] [--sections a,b] [--force] [--frozen-corpus | --refresh-corpus] [--identity-only] ${RUN_OPTIONS}
       --force           re-run notes and extraction even when up to date (the stored corpus is reused)
       --frozen-corpus   dev replay: reuse the stored corpus, never call the planner or the search provider
                         (also KWAZAT_FROZEN_CORPUS=1)
       --refresh-corpus  gather the corpus again (planner, search, triage, fetch), bypassing the caches
+      --notes-backend claude-cli  write the notes with the local \`claude -p\` (Claude Code subscription)
+                        instead of the API; local runs only (also KWAZAT_NOTES_BACKEND)
   sheet <name|Q-id> [--type person|band] [--pick N] [--all]
   lookup <name> [--type person|band]  (name search: known entities, then cached Wikidata candidates)
   migrate                      (applies pending database migrations; run once per deploy)
@@ -44,6 +46,7 @@ const { positionals, values } = parseArgs({
     "max-fetches": { type: "string" },
     "source-mode": { type: "string" },
     "search-provider": { type: "string" },
+    "notes-backend": { type: "string" },
     "identity-only": { type: "boolean", default: false },
     all: { type: "boolean", default: false },
     only: { type: "string" },
@@ -60,6 +63,7 @@ const config = resolveConfig({
   maxFetches: values["max-fetches"],
   sourceMode: values["source-mode"],
   searchProvider: values["search-provider"],
+  notesBackend: values["notes-backend"],
 });
 const sectionFilter = values.sections?.split(",").map((s) => s.trim());
 const refreshCorpus = values["refresh-corpus"];

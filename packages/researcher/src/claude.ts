@@ -28,7 +28,11 @@ export type RunConfig = {
   sourceMode: "auto" | "restricted" | "preferred";
   /** Web search provider (see search/index.ts); "anthropic" uses Claude's server-side web tools. */
   searchProvider: SearchProviderId;
+  /** Who writes the notes: the API, or the local Claude Code CLI on a subscription (local runs only, see claude-cli.ts). */
+  notesBackend: NotesBackend;
 };
+
+export type NotesBackend = "api" | "claude-cli";
 
 export const DEFAULT_CONFIG: RunConfig = {
   researchModel: "claude-sonnet-5-5",
@@ -38,6 +42,7 @@ export const DEFAULT_CONFIG: RunConfig = {
   maxFetches: 2,
   sourceMode: "auto",
   searchProvider: "brave",
+  notesBackend: "api",
 };
 
 function parseIntOr(value: string | undefined, fallback: number): number {
@@ -52,7 +57,7 @@ export function resolveConfig(overrides: Partial<Record<keyof RunConfig, string 
   const env = process.env;
   const effort = overrides.researchEffort ?? env.KWAZAT_RESEARCH_EFFORT ?? DEFAULT_CONFIG.researchEffort;
   if (!EFFORTS.includes(effort as Effort)) throw new Error(`Invalid effort "${effort}" (${EFFORTS.join(", ")})`);
-  return {
+  const config: RunConfig = {
     researchModel: overrides.researchModel ?? env.KWAZAT_RESEARCH_MODEL ?? DEFAULT_CONFIG.researchModel,
     extractModel: overrides.extractModel ?? env.KWAZAT_EXTRACT_MODEL ?? DEFAULT_CONFIG.extractModel,
     researchEffort: effort as Effort,
@@ -60,7 +65,19 @@ export function resolveConfig(overrides: Partial<Record<keyof RunConfig, string 
     maxFetches: parseIntOr(overrides.maxFetches ?? env.KWAZAT_MAX_FETCHES, DEFAULT_CONFIG.maxFetches),
     sourceMode: parseSourceMode(overrides.sourceMode ?? env.KWAZAT_SOURCE_MODE),
     searchProvider: parseProvider(overrides.searchProvider ?? env.KWAZAT_SEARCH_PROVIDER),
+    notesBackend: parseNotesBackend(overrides.notesBackend ?? env.KWAZAT_NOTES_BACKEND),
   };
+  // With Claude's server-side web tools, search and notes are one API call: nothing to hand over.
+  if (config.notesBackend === "claude-cli" && config.searchProvider === "anthropic") {
+    throw new Error("--notes-backend claude-cli needs a search provider other than anthropic");
+  }
+  return config;
+}
+
+function parseNotesBackend(value: string | undefined): NotesBackend {
+  if (!value) return DEFAULT_CONFIG.notesBackend;
+  if (value === "api" || value === "claude-cli") return value;
+  throw new Error(`Invalid notes backend "${value}" (api, claude-cli)`);
 }
 
 function parseProvider(value: string | undefined): SearchProviderId {
@@ -76,7 +93,7 @@ function parseSourceMode(value: string | undefined): RunConfig["sourceMode"] {
 }
 
 export const describeConfig = (c: RunConfig) =>
-  `search ${c.searchProvider} · research ${c.researchModel} (effort ${c.researchEffort}, ≤${c.maxSearches} searches, ≤${c.maxFetches} fetches, sources ${c.sourceMode}) · extraction ${c.extractModel}`;
+  `search ${c.searchProvider} · research ${c.researchModel} (effort ${c.researchEffort}, ≤${c.maxSearches} searches, ≤${c.maxFetches} fetches, sources ${c.sourceMode}${c.notesBackend === "claude-cli" ? ", notes via claude -p" : ""}) · extraction ${c.extractModel}`;
 
 // --- Cost estimation -------------------------------------------------------------------------
 

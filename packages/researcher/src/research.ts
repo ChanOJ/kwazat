@@ -31,6 +31,7 @@ import {
   type SubjectContext,
   type Usage,
 } from "./claude.ts";
+import { callClaudeCli } from "./claude-cli.ts";
 import type { Db } from "@kwazat/db";
 import { cachedFetch, cachedSearch, type CacheTtls, type PageFetcher } from "./cache.ts";
 import { Fetcher, type FetchOutcome, type FetchStatus } from "./fetcher.ts";
@@ -207,21 +208,22 @@ function docBlock(d: Doc): string {
 async function writeNotes(playbook: Playbook, section: ResearchSection, subject: SubjectContext, sources: SourceSelection, docs: Doc[], config: RunConfig) {
   const model = config.researchModel;
   const today = new Date().toISOString().slice(0, 10);
+  const system = NOTES_SYSTEM(playbook);
+  const user =
+    `Subject (make sure every finding is about this exact person or group, not a homonym):\n${subjectBlock(subject)}\n\n` +
+    `Section: ${section.title}\n${section.instructions}${countryContext(sources)}\n\nToday's date: ${today}\n\n` +
+    `<documents>\n${docs.map(docBlock).join("\n")}\n</documents>`;
+  if (config.notesBackend === "claude-cli") {
+    const cli = await callClaudeCli({ model, effort: config.researchEffort, system, user });
+    return { notes: cli.text, usage: cli.usage, model: cli.model };
+  }
   const message = await client.beta.messages.create({
     model,
     max_tokens: 8000,
     ...fallbackFor(model),
-    system: NOTES_SYSTEM(playbook),
+    system,
     output_config: { effort: config.researchEffort },
-    messages: [
-      {
-        role: "user",
-        content:
-          `Subject (make sure every finding is about this exact person or group, not a homonym):\n${subjectBlock(subject)}\n\n` +
-          `Section: ${section.title}\n${section.instructions}${countryContext(sources)}\n\nToday's date: ${today}\n\n` +
-          `<documents>\n${docs.map(docBlock).join("\n")}\n</documents>`,
-      },
-    ],
+    messages: [{ role: "user", content: user }],
   });
   assertNotRefused(message);
   const notes = message.content
