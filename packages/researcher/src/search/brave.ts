@@ -53,7 +53,7 @@ async function rateLimit() {
   if (wait) await new Promise((r) => setTimeout(r, wait));
 }
 
-async function braveGet(url: URL, key: string): Promise<unknown> {
+export async function braveGet(url: URL, key: string): Promise<unknown> {
   for (let attempt = 0; ; attempt++) {
     await rateLimit();
     const res = await fetch(url, { headers: { Accept: "application/json", "X-Subscription-Token": key } });
@@ -62,7 +62,17 @@ async function braveGet(url: URL, key: string): Promise<unknown> {
       await new Promise((r) => setTimeout(r, 1100 * (attempt + 1)));
       continue;
     }
-    if (!res.ok) throw new Error(`Brave Search ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    if (!res.ok) {
+      const body = await res.text();
+      // 422 on `country`: Brave supports a fixed list of countries (no Lithuania, for example).
+      // The planner may pick any ISO code, so search again without it rather than lose the section.
+      if (res.status === 422 && url.searchParams.has("country") && /"loc":\["query","country"\]/.test(body)) {
+        url = new URL(url);
+        url.searchParams.delete("country");
+        continue;
+      }
+      throw new Error(`Brave Search ${res.status}: ${body.slice(0, 200)}`);
+    }
     return res.json();
   }
 }
