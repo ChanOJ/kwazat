@@ -19,6 +19,11 @@ Open follow-ups not tracked elsewhere. Remove an item once it is done or has its
 - **Digital products privacy source** (2026-12-03): unlock-my-data.com was suggested as open data for a future
   privacy rating of digital products (e.g. WhatsApp vs Signal). Not opened yet: check its
   content and reuse licence before any use (see `sources/README.md` for the licence rule).
+- **Shared matters across sheets** (2026-12-11): a matter involving several people (an affair, a
+  trial) should be one stored entity with a stable id and one short name (the press name, e.g.
+  "Takieddine" on both Sarkozy's and Bruni's sheets), linked from each person's facts with their
+  own role, stage and imputation. Today each section run stores its own facts per person, so the
+  same affair gets different names. Needed before the probity score and its fact lists ship.
 - **Probity score and alerts beyond persons** (2026-12-11): after the person score
   (`docs/design/probity-score.md`) is validated, design test cases for other entity types:
   - band supporting a member convicted of violence (`group_response` = supported);
