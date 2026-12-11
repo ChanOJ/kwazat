@@ -60,16 +60,21 @@ pnpm sheet / lookup / sources / trust       # read-only CLI helpers
 
 **Cost money or need secrets (via `pass-cli`, `secrets.env` holds only `pass://Kwazat/...`
 references): never run them without the user's explicit OK, and never from a sandbox:**
-`pnpm research`, `pnpm eval`, `pnpm reach`, `pnpm extraction-bench` (subscription quota, except
-`--score` and `--check-notes`), `pnpm app` (starts the paid research worker), and
+`pnpm research`, `pnpm eval`, `pnpm reach`, `pnpm app` (starts the paid research worker), and
 anything under `pnpm infra` (`infra/tofu.sh`, which includes `plan`). `pnpm migrate` against a
 remote `DATABASE_URL` is deploy territory: ask first. Never touch `infra/envs/prod`, `tofu apply`
 or `tofu destroy` on your own.
 
+Exception, Claude Max quota only (decided 2026-12-11): a run whose only cost is the user's
+subscription needs no OK while the plan has plenty of margin: `pnpm research --frozen-corpus
+--llm-backend claude-cli`, planner dry runs, `pnpm extraction-bench`. Rule and thresholds in the
+user's global `AGENTS.md` ("Claude Max quota"). Any run that sends Brave queries (`pnpm research`
+without `--frozen-corpus`) or uses the API backend still needs the user's explicit OK.
+
 Local dev server, URLs, ports and seeded accounts: see README section "Local development
 (worktrees, URLs, accounts)". Pick a random free port in 3000-4000 when 3000 is taken.
 
-Real research run (`--frozen-corpus`, only on the user's word, it costs money): `docs/research-cost.md`.
+Research runs, `--frozen-corpus` replays and their cost: `docs/research-cost.md`.
 
 ## Git and PRs (repo-specific)
 
