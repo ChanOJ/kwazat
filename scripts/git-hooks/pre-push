@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Refuses any push to main: the GitHub ruleset is not enforced on a private repository of the
+# free plan (decided 2026-12-12). Changes reach main through pull requests only.
+# Installed by scripts/setup.sh (git config core.hooksPath scripts/git-hooks).
+while read -r _local_ref _local_sha remote_ref _remote_sha; do
+  if [[ "$remote_ref" == refs/heads/main ]]; then
+    echo "pre-push: pushing to main is refused; push a branch and open a pull request." >&2
+    exit 1
+  fi
+done
+exit 0

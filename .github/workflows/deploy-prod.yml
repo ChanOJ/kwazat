@@ -1,14 +1,20 @@
-# A version tag (v*) promotes to prod the image already deployed to staging for that commit:
-#   1. checks, without any secret, that the tagged commit is on main and that its staging
-#      deploy succeeded;
-#   2. waits for the owner's approval (GitHub environment `production`);
-#   3. points the prod jobs at the same image digest, runs kwazat-migrate, then the smoke run.
-# Release: git tag -a v0.1.0 -m "..." <commit on main> && git push origin v0.1.0
+# Promotes to prod the image already deployed to staging for a version tag (v*). Run by hand by
+# the repository owner (Actions > Deploy prod > Run workflow, branch main, tag v0.1.0): that run
+# is the approval, since GitHub environments with required reviewers need a paid plan in a
+# private repository (decided 2026-12-12).
+#   1. checks, without any secret, who runs it, that the tag points to a commit on main and that
+#      its staging deploy succeeded;
+#   2. points the prod jobs at the same image digest, runs kwazat-migrate, then the smoke run.
+# Release: git tag -a v0.1.0 -m "..." <commit on main> && git push origin v0.1.0, then run it.
 name: Deploy prod
 
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag to deploy (v0.1.0)
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -25,6 +31,16 @@ jobs:
     outputs:
       image_tag: ${{ steps.check.outputs.image_tag }}
     steps:
+      - name: Run by the owner, from main, with a version tag
+        env:
+          TAG: ${{ inputs.tag }}
+          ACTOR: ${{ github.actor }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          [[ "$ACTOR" == "$OWNER" ]] || { echo "::error::Only $OWNER deploys prod (run by $ACTOR)"; exit 1; }
+          [[ "$GITHUB_REF" == refs/heads/main ]] ||
+            { echo "::error::Run Deploy prod from main (this run: $GITHUB_REF)"; exit 1; }
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Not a version tag: $TAG"; exit 1; }
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -32,10 +48,12 @@ jobs:
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
         run: |
-          sha=$(git rev-parse "$GITHUB_SHA^{commit}")
+          sha=$(git rev-parse --verify --quiet "refs/tags/$TAG^{commit}") ||
+            { echo "::error::Tag $TAG does not exist: push it first"; exit 1; }
           git merge-base --is-ancestor "$sha" origin/main ||
-            { echo "::error::$GITHUB_REF_NAME points to $sha, which is not on main"; exit 1; }
+            { echo "::error::$TAG points to $sha, which is not on main"; exit 1; }
           ok=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow deploy-staging.yml --commit "$sha" \
             --status success --json databaseId --jq 'length')
           [[ "$ok" -gt 0 ]] ||
@@ -47,28 +65,27 @@ jobs:
     needs: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    # Required approval by the owner; secrets of this environment only.
-    environment:
-      name: production
+    # Repository-level secrets with an environment suffix (see the header).
     steps:
       - uses: actions/checkout@v7
       - name: Promote the staging image to the prod jobs and run them
         env:
-          SCW_SECRET_KEY: ${{ secrets.SCW_DEPLOY_SECRET_KEY }}
-          SCW_PROJECT_ID: ${{ vars.SCW_PROJECT_ID }}
+          SCW_SECRET_KEY: ${{ secrets.SCW_DEPLOY_SECRET_KEY_PROD }}
+          SCW_PROJECT_ID: ${{ vars.SCW_PROJECT_ID_PROD }}
           IMAGE_TAG: ${{ needs.verify.outputs.image_tag }}
+          TAG: ${{ inputs.tag }}
         run: |
           IMAGE=$(infra/scripts/image-digest.sh researcher "$IMAGE_TAG")
           export IMAGE
           echo "Image: $IMAGE"
           infra/scripts/deploy-jobs.sh
-          echo "Prod runs \`$IMAGE\` ($GITHUB_REF_NAME; kwazat-migrate and smoke run succeeded)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Prod runs \`$IMAGE\` ($TAG; kwazat-migrate and smoke run succeeded)." >> "$GITHUB_STEP_SUMMARY"
       - name: Promote the staging web image and check it
         env:
-          SCW_SECRET_KEY: ${{ secrets.SCW_DEPLOY_SECRET_KEY }}
-          SCW_PROJECT_ID: ${{ vars.SCW_PROJECT_ID }}
+          SCW_SECRET_KEY: ${{ secrets.SCW_DEPLOY_SECRET_KEY_PROD }}
+          SCW_PROJECT_ID: ${{ vars.SCW_PROJECT_ID_PROD }}
           IMAGE_TAG: ${{ needs.verify.outputs.image_tag }}
-          WEB_URL: ${{ vars.WEB_URL }}
+          WEB_URL: ${{ vars.WEB_URL_PROD }}
         run: |
           WEB_IMAGE=$(infra/scripts/image-digest.sh web "$IMAGE_TAG")
           export WEB_IMAGE

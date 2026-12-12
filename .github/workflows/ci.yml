@@ -27,6 +27,30 @@ jobs:
       - name: Build the web app
         run: pnpm --filter @kwazat/app build
 
+  # Replaces GitHub's CodeQL and secret scanning, which are paid for private repositories
+  # (decided 2026-12-12). Pull requests only, and only what the pull request adds: findings
+  # already on main are listed in TODO.md, not re-reported on every run.
+  security:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Secrets in the pull request's commits (gitleaks)
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            git /repo --log-opts="$BASE_SHA..$HEAD_SHA" --redact --no-banner
+      - name: New code findings (Semgrep, default rules)
+        run: |
+          pipx install semgrep==1.189.0
+          semgrep scan --config p/default --metrics=off --error --baseline-commit "$BASE_SHA"
+
   infra:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
