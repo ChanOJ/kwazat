@@ -29,6 +29,17 @@ Open follow-ups not tracked elsewhere. Remove an item once it is done or has its
   complaint never confirmed, possible duplicate) are applied by hand today. The manual pass found a
   2021 acquittal the legal research had missed. Add them as follow-up searches in the legal corpus
   group, then check the result on the 20-person probity set with `--frozen-corpus` where possible.
+- **Semgrep findings already on main** (2026-12-12): `semgrep scan --config p/default` reports 22
+  findings that CI ignores (it checks only what a pull request adds): actions pinned by tag
+  instead of SHA (9), non-literal `RegExp` in researcher eval/bench/fetcher (5), Dependabot
+  without cooldown (3), pnpm hardening settings (`minimumReleaseAge`, `trustPolicy`,
+  `blockExoticSubdeps`), `secrets: inherit` in Deploy staging, and AES-GCM without an explicit
+  tag length in `packages/app/src/lib/signup-secret.ts` (check this one first). Fix or ignore
+  each with a reason, then drop the baseline.
+- **Back to public** (2026-12-12): when the clean public repository is created, restore the
+  GitHub environments (`staging` from `main`, `production` with owner approval on `v*` tags),
+  the enforced ruleset, CodeQL default setup and secret scanning, and decide whether the
+  gitleaks/Semgrep job stays.
 - **Probity score and alerts beyond persons** (2026-12-11): after the person score
   (`docs/design/probity-score.md`) is validated, design test cases for other entity types:
   - band supporting a member convicted of violence (`group_response` = supported);

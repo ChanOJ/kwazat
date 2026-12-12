@@ -62,26 +62,32 @@ The key only goes from the encrypted state to GitHub; it is never displayed.
    your Brave plan allows it).
 4. Tell Claude: `api_keys_ready = true` goes into `envs/staging/terraform.tfvars`.
 
-### GitHub environment `staging` (once, then on key rotation)
+### GitHub secrets and variables per environment (once, then on key rotation)
 
-The deploy key is an **environment secret**: only jobs running in the `staging` environment,
-from `main`, can read it.
-
-1. GitHub > repository **Settings** > **Environments** > **New environment**: `staging` >
-   **Configure environment**.
-2. **Deployment branches and tags**: **Selected branches and tags** > **Add deployment branch or
-   tag rule**: `main`.
-3. From the repository root, the key and the project id (the key is never displayed):
+GitHub environments need a paid plan in a private repository (decided 2026-12-12), so each
+environment's deploy key and settings are **repository** secrets and variables with a suffix
+(`_STAGING`, `_PROD`). The workflows only use them from `main` (staging) or in a run by the
+owner (prod). From the repository root (the key is never displayed):
 
 ```bash
-infra/tofu.sh envs/staging output -raw ci_deploy_secret_key | gh secret set SCW_DEPLOY_SECRET_KEY --env staging --repo ChanOJ/kwazat
+infra/tofu.sh envs/staging output -raw ci_deploy_secret_key | gh secret set SCW_DEPLOY_SECRET_KEY_STAGING --repo ChanOJ/kwazat
 ```
 
 ```bash
-gh variable set SCW_PROJECT_ID --env staging --repo ChanOJ/kwazat --body "$(infra/tofu.sh envs/staging output -raw project_id)"
+gh variable set SCW_PROJECT_ID_STAGING --repo ChanOJ/kwazat --body "$(infra/tofu.sh envs/staging output -raw project_id)"
 ```
+
+```bash
+gh variable set WEB_URL_STAGING --repo ChanOJ/kwazat --body "https://test.kwazat.fyi"
+```
+
+Prod: the same three commands with `envs/prod`, the `_PROD` suffix and `https://www.kwazat.fyi`.
 
 ### Protect `main` (once)
+
+In a private repository of the free plan the ruleset below is not enforced; the local
+`pre-push` hook (`scripts/git-hooks`, installed by `scripts/setup.sh`) refuses pushes to `main`
+instead. Keep the ruleset for when the repository is public again.
 
 GitHub > repository **Settings** > **Rules** > **Rulesets** > **New ruleset** > **New branch
 ruleset**:
@@ -102,7 +108,7 @@ fails the workflow at once; network hiccups and platform interruptions are retri
 Scaleway leaves `queued` for 15 minutes is stopped and reported as a platform delay (check
 https://status.scaleway.com, then re-run the workflow): see `docs/infrastructure.md`.
 
-**Prod** is deployed by a version tag on a commit of `main` that staging already runs (run
+**Prod** deploys a version tag on a commit of `main` that staging already runs (run
 **Deploy staging** on that commit first):
 
 ```bash
@@ -113,11 +119,11 @@ git tag -a v0.1.0 -m "First prod release" origin/main
 git push origin v0.1.0
 ```
 
-**Deploy prod** checks, without any secret, that the commit is on `main` and that its staging
-deploy succeeded, then waits for your approval (GitHub > **Actions** > run > **Review
-deployments** > **production** > **Approve and deploy**). It then points the prod jobs at the
-digest built for that commit (the same image as staging), runs `kwazat-migrate` and the smoke run.
-The `production` environment only accepts `v*` tags and holds its own deploy key.
+Then run **Deploy prod** by hand: GitHub > **Actions** > **Deploy prod** > **Run workflow**,
+branch `main`, tag `v0.1.0`. That run is the approval (only the repository owner may run it). It
+checks, without any secret, that the tag points to a commit on `main` whose staging deploy
+succeeded, then points the prod jobs at the digest built for that commit (the same image as
+staging), runs `kwazat-migrate` and the smoke run.
 
 To run a job
 by hand: Scaleway console > project `kwazat-staging` > **Serverless Jobs** > job > **Run job**.
@@ -161,8 +167,9 @@ Setting it up, in order:
    name servers: the new zone is otherwise empty and the domain loses its records.
 3. At Infomaniak: replace the name servers of both domains with `ns0.dom.scw.cloud` and
    `ns1.dom.scw.cloud`.
-4. GitHub environment variable `WEB_URL` (`https://test.kwazat.fyi` for `staging`,
-   `https://www.kwazat.fyi` for `production`), so that deploys check the public names too.
+4. GitHub variables `WEB_URL_STAGING` (`https://test.kwazat.fyi`) and `WEB_URL_PROD`
+   (`https://www.kwazat.fyi`), so that deploys check the public names too (environment
+   variables `WEB_URL` until 2026-12-12).
 
 All four steps were done by 2026-11-19 (name servers: kwazat.com on 2026-11-18, kwazat.fyi on
 2026-11-19).

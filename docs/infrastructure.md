@@ -1,7 +1,7 @@
 # Infrastructure plan — Scaleway
 
 Status (2026-11-19): phases 1 to 5 done — `infra/shared`, staging and prod are applied; staging is
-deployed by running **Deploy staging** by hand (on every merge until 2026-12-11), and a `v*` tag promotes the same image to prod after approval
+deployed by running **Deploy staging** by hand (on every merge until 2026-12-11), and a `v*` tag is promoted to prod by a manual run of Deploy prod by the owner (the approval)
 (first release, v0.1.0: 2026-11-18). `www.kwazat.fyi` (canonical), `kwazat.fyi`, `kwazat.com`,
 `www.kwazat.com` and `test.kwazat.fyi` are served over HTTPS since 2026-11-19, and kwazat.fyi
 receives mail on Proton Mail (phase 6, see "Mail"). All six phases are done.
@@ -49,7 +49,7 @@ reviewing a finished change.
 | Secrets | Proton Pass via `secrets.env` | Secret Manager (staging) | Secret Manager (prod) |
 | Anthropic key | `dev` key, own workspace + spend limit | `staging` key, own workspace + spend limit | `prod` key, own workspace + spend limit |
 | Hostname | — | `test.kwazat.fyi` | `www.kwazat.fyi` |
-| Deployed by | — | GitHub Actions, run by hand on `main` | GitHub Actions on a `v*` tag, after manual approval |
+| Deployed by | — | GitHub Actions, run by hand on `main` | GitHub Actions, run by hand by the owner on a `v*` tag |
 
 **Database engine.** Both Scaleway environments use Serverless SQL Database during phase 0:
 there is no steady traffic and it bills usage rather than uptime. When the web app brings
@@ -132,18 +132,26 @@ active as forwarding addresses but are no longer published.
 
 ## Repository security (GitHub settings, set on 2026-11-19)
 
-Not in code, so listed here. The repository is public, which makes these free:
+Not in code, so listed here. While the repository was public (until the switch to private,
+decided 2026-12-12) these were free; on the free plan a private repository loses the ones marked
+"public only", replaced as noted:
 
 - secret scanning with **push protection** (a push containing a known key format is refused);
-  generic patterns and validity checks need the paid Secret Protection and stay off;
+  generic patterns and validity checks need the paid Secret Protection and stay off. Public only:
+  replaced by gitleaks on each pull request's commits (`ci.yml`, job `security`);
 - Dependabot alerts and security updates, plus grouped monthly updates of GitHub Actions and
   Docker images (`.github/dependabot.yml`; npm gets security updates only);
-- CodeQL default setup (TypeScript and GitHub Actions workflows), not a required check yet;
+- CodeQL default setup (TypeScript and GitHub Actions workflows), not a required check yet.
+  Public only: replaced by Semgrep (default rules) on what each pull request adds (`ci.yml`, job
+  `security`); findings already on `main` are in `TODO.md`;
 - private vulnerability reporting, referenced by `SECURITY.md` and the `Policy:` line of
-  `security.txt`;
+  `security.txt` (public only);
 - ruleset on `main`: pull request required, checks `code`, `infra` and `web` required, no force
-  push or deletion; environments `staging` (from `main`) and `production` (`v*` tags, owner
-  approval).
+  push or deletion. Not enforced in private: the local `pre-push` hook (`scripts/git-hooks`)
+  refuses pushes to `main`;
+- environments `staging` and `production` were replaced on 2026-12-12 by repository secrets and
+  variables with a `_STAGING` / `_PROD` suffix (environments need a paid plan in private): Deploy
+  staging refuses to run outside `main`, Deploy prod is run by hand by the owner only.
 
 ## Repository layout
 
@@ -178,16 +186,16 @@ Dockerfile                 Researcher image (Node 22, pnpm workspace, production
 2. **Deploy staging, run by hand on `main`** (on every merge until 2026-12-11, when it was made
    manual because staging was unused and every merge called Scaleway) — build the image, push it as `sha-<commit>`, `tofu apply` staging, run
    the `migrate` job, run a smoke job (`research <known entity> --identity-only`, no paid API).
-3. **Tag `v*`** — GitHub environment `production` with required approval by the owner;
-   `tofu apply` prod with the digest already deployed to staging, `migrate`, smoke job.
+3. **Tag `v*`, then Deploy prod run by hand by the owner** (the run is the approval);
+   prod jobs pointed at the digest already deployed to staging, `migrate`, smoke job.
 
 Credentials: one deploy identity per Scaleway environment, limited to that project's jobs plus
 registry read (`kwazat-ci-deploy-<env>`), and a registry-only push identity. CI deploys by
 pointing the jobs at the new digest through the API (`infra/scripts/deploy-jobs.sh`); it does
-not run OpenTofu, which would need organisation-wide IAM rights. The repository is public, so
-GitHub environments are available: each deploy key is an environment secret
-(`SCW_DEPLOY_SECRET_KEY` of `staging`, later `production` with required approval), readable
-only by jobs of that environment from `main`. Plans on pull requests (step 1) are left for
+not run OpenTofu, which would need organisation-wide IAM rights. Each deploy key is a repository
+secret with an environment suffix (`SCW_DEPLOY_SECRET_KEY_STAGING`, `SCW_DEPLOY_SECRET_KEY_PROD`;
+environment secrets until 2026-12-12, when the private free plan ruled environments out): Deploy
+staging uses its key from `main` only, Deploy prod only in a run by the owner. Plans on pull requests (step 1) are left for
 later.
 
 Checks follow the repository rule on false alarms: the smoke job and DNS/HTTPS checks retry
@@ -256,12 +264,14 @@ Detailed click paths will be written in `infra/bootstrap/README.md` when each ph
 - `ci.yml` (every PR, and first step of the staging deploy): `pnpm install --frozen-lockfile`,
   `pnpm typecheck`, `pnpm test`, `pnpm --filter @kwazat/app build`; `tofu fmt -check` + `validate`
   of all three stacks + `bash -n` on `infra/**/*.sh`; web image build + Caddy/header checks.
+  On pull requests, job `security`: gitleaks on the pull request's commits and Semgrep (default
+  rules, pinned version) on what the pull request adds (`--baseline-commit`).
   Run `tofu fmt -recursive infra` (and `pnpm --filter @kwazat/app build` for app changes) before pushing.
 - `image.yml`: builds `researcher` and `web` images (amd64), pushed to the Scaleway registry,
   tagged `sha-<12 chars>`.
 - `deploy-staging.yml`: run by hand on `main` only (merges no longer deploy, 2026-12-11): CI, image, point the
   jobs at the new digest, run `kwazat-migrate`, free smoke run, deploy web.
-- `deploy-prod.yml`: pushing a `v*` tag on a commit already deployed to staging; waits for the
-  owner's approval (`production` environment), then promotes the same image digest.
+- `deploy-prod.yml`: run by hand by the owner with a `v*` tag on a commit already deployed to
+  staging (the run is the approval), then promotes the same image digest.
   Tagging is the user's call, never yours.
 - CI does not run OpenTofu: infra changes are planned and applied from the user's laptop.

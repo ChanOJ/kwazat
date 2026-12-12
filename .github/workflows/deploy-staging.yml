@@ -16,7 +16,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Replaces the environment's branch rule: the deploy key is only used from main.
+  guard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Run from main only
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main ]] ||
+            { echo "::error::Deploy staging runs from main only (this run: $GITHUB_REF)"; exit 1; }
+
   checks:
+    needs: guard
     uses: ./.github/workflows/ci.yml
 
   image:
@@ -28,23 +39,22 @@ jobs:
     needs: image
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    # Environment secrets: only jobs of the staging environment can read the staging key.
-    environment:
-      name: staging
+    # Repository-level secrets with an environment suffix: GitHub environments need a paid plan
+    # in a private repository (decided 2026-12-12). Values come from the OpenTofu state.
     steps:
       - uses: actions/checkout@v7
       - name: Deploy to the staging jobs and run them
         env:
-          SCW_SECRET_KEY: ${{ secrets.SCW_DEPLOY_SECRET_KEY }}
-          SCW_PROJECT_ID: ${{ vars.SCW_PROJECT_ID }}
+          SCW_SECRET_KEY: ${{ secrets.SCW_DEPLOY_SECRET_KEY_STAGING }}
+          SCW_PROJECT_ID: ${{ vars.SCW_PROJECT_ID_STAGING }}
           IMAGE: ${{ needs.image.outputs.image }}
         run: infra/scripts/deploy-jobs.sh
       - name: Deploy the web front and check it
         env:
-          SCW_SECRET_KEY: ${{ secrets.SCW_DEPLOY_SECRET_KEY }}
-          SCW_PROJECT_ID: ${{ vars.SCW_PROJECT_ID }}
+          SCW_SECRET_KEY: ${{ secrets.SCW_DEPLOY_SECRET_KEY_STAGING }}
+          SCW_PROJECT_ID: ${{ vars.SCW_PROJECT_ID_STAGING }}
           WEB_IMAGE: ${{ needs.image.outputs.web_image }}
-          WEB_URL: ${{ vars.WEB_URL }}
+          WEB_URL: ${{ vars.WEB_URL_STAGING }}
         run: infra/scripts/deploy-web.sh
       - name: Summary
         env:
